@@ -38,6 +38,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose config --no-interpolate --quiet
+      - run: docker compose config --no-interpolate --no-env-resolution --quiet
       - run: docker build --tag transcription-ci .
       - run: docker run --rm --network none -v "$PWD/tests:/app/tests:ro" transcription-ci uv run --no-sync pytest -q -p no:cacheprovider

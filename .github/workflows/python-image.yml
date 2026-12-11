@@ -1,0 +1,43 @@
+name: Python image
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/python-image.yml"
+      - ".dockerignore"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "analytics.py"
+      - "main.py"
+      - "telegram_bot/**"
+      - "zoom_backend/**"
+      - "tests/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/python-image.yml"
+      - ".dockerignore"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "analytics.py"
+      - "main.py"
+      - "telegram_bot/**"
+      - "zoom_backend/**"
+      - "tests/**"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --no-interpolate --no-env-resolution --quiet
+      - run: docker build --tag transcription-ci .
+      - run: docker run --rm --network none -v "$PWD/tests:/app/tests:ro" transcription-ci uv run --no-sync pytest -q -p no:cacheprovider

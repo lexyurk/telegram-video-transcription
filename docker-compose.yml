@@ -8,7 +8,7 @@ services:
     volumes:
       - ./temp:/app/temp
     restart: unless-stopped
-    command: ["uv", "run", "python", "main.py"]
+    command: ["uv", "run", "--no-sync", "python", "main.py"]
 
   zoom-backend:
     build: .
@@ -20,7 +20,7 @@ services:
       - ./temp:/app/temp
     ports:
       - "8080:8080"
-    command: ["uv", "run", "uvicorn", "zoom_backend.app:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
+    command: ["uv", "run", "--no-sync", "uvicorn", "zoom_backend.app:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
     restart: unless-stopped
 
   reverse-proxy:

@@ -21,19 +21,18 @@ RUN apt-get update && apt-get install -y \
 # No Node.js, Chrome, or Puppeteer needed - pure Python approach
 
 # Install uv
-RUN pip install uv
+RUN pip install --no-cache-dir uv==0.13.13
 
 # Copy all project files (needed for building the package)
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY README.md ./
 COPY analytics.py ./
 COPY telegram_bot/ ./telegram_bot/
 COPY zoom_backend/ ./zoom_backend/
 COPY main.py ./
 
-# Install Python dependencies (generate lock file for linux/amd64)
-# Note: We don't copy uv.lock as it was generated on macOS and may have incompatible versions
-RUN uv sync
+# Fail if the committed universal lock would need to be rewritten.
+RUN uv sync --locked
 
 # Create temp directory
 RUN mkdir -p ./temp
@@ -51,4 +50,4 @@ USER app
 EXPOSE 8080
 
 # Run the bot
-CMD ["uv", "run", "python", "main.py"] 
+CMD ["uv", "run", "--no-sync", "python", "main.py"] 

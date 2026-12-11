@@ -81,7 +81,7 @@ class ReadGuard:
 
 @pytest.mark.parametrize("entrypoint", ["transcribe_audio", "transcribe_with_segments"])
 @pytest.mark.parametrize(
-    "outcome", ["success", "failure", "retry-status", "retry-network"]
+    "outcome", ["success", "failure", "retry-status", "disconnect-after-upload"]
 )
 @pytest.mark.asyncio
 async def test_real_sdk_streams_upload_and_closes_file(
@@ -160,7 +160,8 @@ async def test_real_sdk_streams_upload_and_closes_file(
         if len(requests) == 1:
             if outcome == "retry-status":
                 return httpx.Response(503, json={"error": "retry this request"})
-            if outcome == "retry-network":
+            if outcome == "disconnect-after-upload":
+                # The provider may already have accepted and billed this upload.
                 raise httpx.RemoteProtocolError("Simulated disconnect after upload")
         return httpx.Response(200, json={"results": RESULTS})
 
@@ -171,7 +172,7 @@ async def test_real_sdk_streams_upload_and_closes_file(
         service.timeout_seconds = 1234
         result = await getattr(service, entrypoint)(str(media))
 
-    if outcome == "failure":
+    if outcome in ("failure", "disconnect-after-upload"):
         assert result == (None if entrypoint == "transcribe_audio" else (None, []))
     elif entrypoint == "transcribe_audio":
         assert result == "Speaker 1: Hello there."
@@ -186,7 +187,7 @@ async def test_real_sdk_streams_upload_and_closes_file(
     assert opened[0].open_thread != main_thread
     assert opened[0].close_thread == opened[0].open_thread
     assert len(requests) == (
-        0 if outcome == "failure" else 2 if outcome.startswith("retry") else 1
+        0 if outcome == "failure" else 2 if outcome == "retry-status" else 1
     )
 
 

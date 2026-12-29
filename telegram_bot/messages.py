@@ -25,7 +25,7 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 • Create visual diagrams from transcripts
 • Reply to transcript with `/diagram` command
 • Custom prompts: `/diagram show decision flow`
-• Auto-generates flowcharts, sequences, graphs, etc.
+• Flowcharts, relationship maps, timelines, hierarchies and charts
 
 🔗 **Zoom Integration**
 • Connect your Zoom account to auto-process recordings
@@ -84,7 +84,7 @@ Reply to a transcript with `/diagram`:
 • `/diagram` - Auto-generate relevant diagram
 • `/diagram show decision flow` - Custom focus
 • `/diagram map relationships` - Relationship view
-Creates flowcharts, sequences, graphs, etc.
+Creates flowcharts, relationship maps, timelines, hierarchies and charts.
 
 **5️⃣ Meeting Memory (RAG Search)**
 Enable semantic search across all your meetings:

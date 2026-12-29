@@ -1,4 +1,4 @@
-"""Question answering service for transcript-based queries using Claude Sonnet 4."""
+"""Question answering service for transcript-based queries."""
 
 from loguru import logger
 
@@ -6,7 +6,7 @@ from telegram_bot.services.ai_model import create_ai_model
 
 
 class QuestionAnsweringService:
-    """Service for answering questions about transcripts using Claude Sonnet 4."""
+    """Service for answering questions about transcripts."""
 
     def __init__(self) -> None:
         """Initialize the question answering service."""
@@ -17,7 +17,7 @@ class QuestionAnsweringService:
         self, transcript_content: str, question: str
     ) -> str | None:
         """
-        Answer a question about a transcript using Claude Sonnet 4.
+        Answer a question about a transcript.
 
         Args:
             transcript_content: The full transcript content

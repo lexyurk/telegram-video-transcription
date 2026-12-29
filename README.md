@@ -1,13 +1,13 @@
 # Telegram Video Transcription Bot
 
-A Telegram bot that transcribes video and audio files using Deepgram AI and creates summaries with action points using AI models (Claude Sonnet 4.5 by default, with Google Gemini 2.5 Flash support).
+A Telegram bot that transcribes video and audio files using Deepgram AI and creates summaries with action points using an AI model of your choice (Google Gemini, Anthropic Claude or OpenAI).
 
 ## Features
 
 - 🎥 **Video & Audio Transcription**: Supports multiple formats (MP4, AVI, MOV, MP3, WAV, etc.)
-- 🤖 **AI-Powered**: Uses Deepgram Nova-2 for transcription and AI models for summaries (Claude Sonnet 4.5 by default, Gemini 2.5 Flash support available)
+- 🤖 **AI-Powered**: Uses Deepgram Nova-2 for transcription and Google Gemini, Anthropic Claude or OpenAI for summaries
 - 🔍 **NEW: RAG-Powered Search**: Ask questions across all your meetings using semantic search with ChromaDB
-- 📊 **Diagram Generation**: Creates visual diagrams from transcripts using Mermaid (flowcharts, sequence diagrams, etc.)
+- 📊 **Diagram Generation**: Creates visual diagrams from transcripts (flowcharts, relationship maps, timelines, hierarchies and charts)
 - 💬 **Transcript Q&A**: Ask questions about individual transcript files by replying to them
 - 📅 **Recording Date Tracking**: Automatically extracts and displays recording dates from video metadata
 - 🌍 **Automatic Language Detection**: No need to specify language - Deepgram detects automatically
@@ -56,7 +56,7 @@ Bot commands:
 4. **Transcription**: Deepgram Nova-2 with speaker diarization and smart formatting
 5. **Speaker Identification**: AI analyzes conversation to identify actual speaker names
 6. **Name Replacement**: Replaces "Speaker 0" with real names like "Alexander"
-7. **Summarization**: AI creates summaries with action points in the same language (Claude Sonnet 4.5 by default)
+7. **Summarization**: AI creates summaries with action points in the same language
 8. **RAG Indexing**: Automatically indexes transcripts for semantic search (if enabled)
 9. **Delivery**: Sends transcript file and formatted summary with recording date
 
@@ -79,8 +79,8 @@ The bot includes an intelligent speaker identification system:
 - **Telegram API Credentials** (from [my.telegram.org](https://my.telegram.org/auth)) - Required for large file downloads
 - [Deepgram API Key](https://deepgram.com/)
 - **AI Model API Key** (at least one required):
-  - [Anthropic API Key](https://console.anthropic.com/) for Claude Sonnet 4.5 (default, recommended)
-  - [Google API Key](https://makersuite.google.com/app/apikey) for Gemini 2.5 Flash (alternative)
+  - [Anthropic API Key](https://console.anthropic.com/) for Claude
+  - [Google API Key](https://makersuite.google.com/app/apikey) for Gemini (used first when several keys are set)
 
 ## Installation
 
@@ -110,20 +110,7 @@ The bot includes an intelligent speaker identification system:
    4. Create a new application
    5. Copy the `api_id` and `api_hash`
 
-4. **Set up diagram generation** (optional but recommended):
-   ```bash
-   # Run the automated setup script
-   ./scripts/setup_mermaid.sh
-   
-   # Or install manually:
-   npm install -g @mermaid-js/mermaid-cli
-   npx playwright install chromium
-   
-   # Test the installation
-   python3 scripts/test_mermaid.py
-   ```
-
-5. **Run the bot**:
+4. **Run the bot**:
    ```bash
    uv run python main.py
    ```
@@ -416,7 +403,7 @@ Ask questions about individual transcript files by simply replying to them:
 
 1. **Get a transcript** by sending a video/audio file to the bot
 2. **Reply to the transcript file** with your question
-3. **Get an AI-powered answer** using Claude Sonnet 4.5
+3. **Get an AI-powered answer**
 
 **Example Questions:**
 - "What were the main action items?"
@@ -439,7 +426,7 @@ Set `RAG_ENABLE_DEFAULT=true` in your `.env` file to enable automatic indexing o
 
 ### 📊 Diagram Generation
 
-The bot supports creating visual diagrams from transcripts using AI and Mermaid:
+The bot supports creating visual diagrams from transcripts using AI:
 
 #### How to Use:
 1. **Get a transcript** by sending a video/audio file to the bot
@@ -455,13 +442,12 @@ The bot supports creating visual diagrams from transcripts using AI and Mermaid:
 #### Diagram Types:
 The AI automatically chooses the best diagram type based on your content:
 - **Flowcharts**: For processes, workflows, and decision trees
-- **Sequence Diagrams**: For conversations and interactions between people
-- **Graph Diagrams**: For relationships and connections
-- **System Diagrams**: For technical architectures and components
-- **Timeline Diagrams**: For chronological events
+- **Relationship Maps**: For dependencies and connections
+- **Timelines**: For chronological events
+- **Hierarchies**: For layers and nested components
+- **Charts**: For numbers mentioned in the conversation
 
 #### Features:
-- 🎨 **Dark theme** with transparent background for better visibility
 - 🤖 **AI-powered** diagram type selection based on content
 - 🎯 **Custom prompts** to guide what the diagram should show
 - 📊 **High-quality PNG images** optimized for sharing
@@ -529,12 +515,12 @@ telegram-video-transcription/
 - **Docs**: https://developers.deepgram.com/
 - **Models**: Nova-2 (default), Whisper, etc.
 
-### Anthropic Claude (Default AI Provider)
+### Anthropic Claude
 - **Website**: https://www.anthropic.com/
 - **Docs**: https://docs.anthropic.com/
 - **Models**: Claude-Sonnet-4.5 (default), Claude-3.5-Sonnet, Claude-3-Haiku, etc.
 
-### Google Gemini (Alternative AI Provider)
+### Google Gemini
 - **Website**: https://ai.google.dev/
 - **Docs**: https://ai.google.dev/docs
 - **Models**: Gemini-2.5-Flash, Gemini-1.5-Pro, etc.

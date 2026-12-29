@@ -94,10 +94,15 @@ class TranscriptionService:
             transcript = _format_transcript(
                 alternative, get_settings().enable_diarization
             )
-            return transcript or None, _extract_segments(alternative)
         except Exception:
             logger.exception("Transcription failed")
             return None, []
+        try:
+            return transcript or None, _extract_segments(alternative)
+        except Exception:
+            # Segments only help to match names. The transcript is complete without them.
+            logger.exception("Reading transcript segments failed")
+            return transcript or None, []
 
 
 def _paragraphs(alternative: dict[str, Any]) -> list[dict[str, Any]]:

@@ -47,6 +47,15 @@ async def test_first_sentence_at_zero_keeps_its_segment(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_incomplete_word_does_not_lose_the_transcript(tmp_path):
+    transcript, segments = await _transcribe(
+        tmp_path,
+        {"transcript": "Hello.", "words": [{"word": "hello", "speaker": 0}]},
+    )
+    assert (transcript, segments) == ("Hello.", [])
+
+
+@pytest.mark.asyncio
 async def test_words_become_segments_without_paragraphs(tmp_path):
     words = [("a", 0.0, 0), ("b", 0.3, 0), ("c", 2.0, 0), ("d", 2.3, 1)]
     transcript, segments = await _transcribe(

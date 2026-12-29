@@ -97,8 +97,11 @@ async def download_audio(download_url: str, token: str) -> str:
                         headers = {}
                     url = location
                     continue
-                if response.status_code not in (401, 403):
-                    response.raise_for_status()
+                if response.is_error and response.status_code not in (401, 403):
+                    # raise_for_status() would put the token from the URL in the error.
+                    raise RuntimeError(
+                        f"Recording download failed with HTTP {response.status_code}"
+                    )
                 break
     raise RuntimeError(
         "Failed to download recording after redirects and auth strategies"

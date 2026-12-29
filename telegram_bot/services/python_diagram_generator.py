@@ -152,7 +152,9 @@ class PythonDiagramGenerator:
             )
 
             labels = {
-                node_id: textwrap.fill(
+                node_id: label
+                if len(label) <= 20
+                else textwrap.fill(
                     label, 20, break_long_words=False, break_on_hyphens=False
                 )
                 for node_id, label in G.nodes(data="label")

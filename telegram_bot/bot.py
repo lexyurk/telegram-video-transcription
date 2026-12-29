@@ -106,7 +106,7 @@ def _is_transcript(document: Document | None) -> bool:
 
 async def _read_document(document: Document) -> str:
     file = await document.get_file()
-    return bytes(await file.download_as_bytearray()).decode("utf-8", errors="replace")
+    return bytes(await file.download_as_bytearray()).decode("utf-8")
 
 
 @contextmanager

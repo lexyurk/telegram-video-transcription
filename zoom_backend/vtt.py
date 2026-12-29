@@ -55,13 +55,17 @@ def _match_at_offset(
     overlaps: dict[int, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for segment in segments:
         start, end = segment["start"] + offset, segment["end"] + offset
+        # Keep speakers in the order they first speak, even before a cue matches.
+        durations = overlaps[segment["speaker"]]
         for cue in cues:
             overlap = min(end, cue["end"]) - max(start, cue["start"])
             if cue["name"] and overlap > 0:
-                overlaps[segment["speaker"]][cue["name"]] += overlap
+                durations[cue["name"]] += overlap
     names = {}
     total = 0.0
     for speaker, durations in overlaps.items():
+        if not durations:
+            continue
         name = max(durations, key=durations.__getitem__)
         names[str(speaker)] = name
         total += durations[name]

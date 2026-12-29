@@ -319,6 +319,11 @@ def _offset_hint(
     return first_cue if first_cue > 60.0 else None
 
 
+def _merge(recording: dict[str, Any], newer: dict[str, Any]) -> None:
+    """Update recording metadata, keeping values the newer response lacks."""
+    recording.update({key: value for key, value in newer.items() if value})
+
+
 async def _names_from_zoom_transcript(
     recording: dict[str, Any],
     audio: dict[str, Any],
@@ -329,6 +334,7 @@ async def _names_from_zoom_transcript(
     """Map speakers to names from Zoom's own transcript.
 
     Zoom can publish the transcript after the audio, so wait up to ~50 s for it.
+    Newer metadata is merged into `recording`.
     """
     for attempt in range(1, TRANSCRIPT_ATTEMPTS + 1):
         token = recording.get("download_access_token") or access_token
@@ -350,8 +356,8 @@ async def _names_from_zoom_transcript(
             )
             await asyncio.sleep(10)
             try:
-                recording = await fetch_recording(access_token, meeting_uuid)
-            except httpx.HTTPError as e:
+                _merge(recording, await fetch_recording(access_token, meeting_uuid))
+            except (httpx.HTTPError, ValueError) as e:
                 logger.warning("Re-fetch recording files failed: {}", e)
     return {}
 
@@ -385,20 +391,22 @@ async def _apply_speaker_names(
 async def _load_recording(
     access_token: str, meeting_uuid: str, fallback: dict[str, Any]
 ) -> dict[str, Any]:
-    """Fetch the recording, or use the webhook's copy if the API fails."""
+    """Fetch the recording, filling gaps from the webhook's copy."""
+    recording = dict(fallback)
     for _ in range(2):
         try:
-            return await fetch_recording(access_token, meeting_uuid)
+            _merge(recording, await fetch_recording(access_token, meeting_uuid))
+            return recording
         except httpx.HTTPStatusError as e:
             logger.error(
                 "Fetching recording failed: status={} body={}",
                 e.response.status_code,
                 e.response.text,
             )
-            if fallback["recording_files"]:
-                return fallback
+            if recording["recording_files"]:
+                return recording
             await asyncio.sleep(5)
-    return fallback
+    return recording
 
 
 async def process_recording(
@@ -465,7 +473,9 @@ async def process_recording(
             # Names are optional. Still deliver the transcript.
             logger.warning("Failed to apply Zoom speaker names: {}", e)
 
-        started_at = _parse_zoom_time(start_time)
+        # The metadata may have been completed while waiting for the names.
+        topic = recording.get("topic", "")
+        started_at = _parse_zoom_time(recording.get("start_time"))
         recording_date = started_at and started_at.strftime("%B %d, %Y at %H:%M")
         dated_transcript = (
             f"Recording Date: {recording_date}\n\n{transcript}"

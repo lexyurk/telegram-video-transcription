@@ -21,7 +21,11 @@ async def _call(method: str, data: dict, file: tuple[str, str] | None = None) ->
         response = await post({**data, "parse_mode": "Markdown"})
         if response.status_code == 400:
             response = await post(data)
-        response.raise_for_status()
+        if response.is_error:
+            # raise_for_status() would put the URL, and so the bot token, in the error.
+            raise RuntimeError(
+                f"Telegram {method} failed with HTTP {response.status_code}"
+            )
 
 
 async def send_telegram_audio(chat_id: int, path: str, caption: str) -> None:

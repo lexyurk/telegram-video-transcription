@@ -14,7 +14,7 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 • Automatic speaker diarization (identifies who spoke)
 • Smart speaker name detection from conversation
 • AI-generated summaries with action points
-• Extracts recording date and duration metadata
+• Adds the date of your message to the transcript
 
 💬 **Transcript Q&A**
 • Reply to any transcript file with your question
@@ -25,7 +25,7 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 • Create visual diagrams from transcripts
 • Reply to transcript with `/diagram` command
 • Custom prompts: `/diagram show decision flow`
-• Auto-generates flowcharts, sequences, graphs, etc.
+• Flowcharts, relationship maps, timelines, hierarchies and charts
 
 🔗 **Zoom Integration**
 • Connect your Zoom account to auto-process recordings
@@ -38,8 +38,8 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 /diagram - Create diagram from transcript (reply to .txt file)
 /memory - Toggle meeting memory for semantic search
 /connect - Connect Zoom account
-/status - Check Zoom connection status
-/disconnect - Disconnect Zoom account
+/status - Check that the Zoom integration is set up
+/disconnect - How to disconnect Zoom
 
 **🎯 Supported Formats:**
 • **Video:** MP4, AVI, MOV, MKV, WMV, FLV, WebM
@@ -62,7 +62,7 @@ Send me any media file (up to 2GB) and I'll:
 • Identify different speakers automatically
 • Detect actual speaker names from conversation
 • Add timestamps and professional formatting
-• Extract recording date from file metadata
+• Add the date of your message to the transcript
 
 **2️⃣ Generate Smart Summaries**
 After transcription, I'll create:
@@ -84,7 +84,7 @@ Reply to a transcript with `/diagram`:
 • `/diagram` - Auto-generate relevant diagram
 • `/diagram show decision flow` - Custom focus
 • `/diagram map relationships` - Relationship view
-Creates flowcharts, sequences, graphs, etc.
+Creates flowcharts, relationship maps, timelines, hierarchies and charts.
 
 **5️⃣ Meeting Memory (RAG Search)**
 Enable semantic search across all your meetings:
@@ -107,8 +107,8 @@ Connect your Zoom account:
 /diagram - Create diagram (reply to transcript)
 /memory - Toggle meeting memory (on/off/toggle)
 /connect - Link Zoom account
-/status - Check Zoom connection
-/disconnect - Unlink Zoom account
+/status - Check that the Zoom integration is set up
+/disconnect - How to disconnect Zoom
 
 **🎯 Supported Formats:**
 
@@ -126,7 +126,6 @@ Telegram voice messages and video notes
 ✅ Files up to 2GB are supported
 ✅ Automatic language detection (no setup needed)
 ✅ Speaker diarization enabled by default
-✅ Recording date automatically extracted
 ✅ Progress updates during processing
 
 **🚀 Getting Started:**

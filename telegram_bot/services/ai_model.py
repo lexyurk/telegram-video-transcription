@@ -14,6 +14,8 @@ from telegram_bot.config import get_settings
 class AIModel(ABC):
     """Abstract base class for AI models."""
 
+    provider_name: str
+
     @abstractmethod
     async def generate_text(self, prompt: str, max_tokens: int = 8000) -> str | None:
         """Generate text, returning None when the provider fails."""
@@ -21,6 +23,8 @@ class AIModel(ABC):
 
 class GeminiModel(AIModel):
     """Google Gemini AI model implementation."""
+
+    provider_name = "Google Gemini"
 
     def __init__(self, api_key: str, model_name: str = "gemini-3-pro-preview") -> None:
         self.client = genai.Client(api_key=api_key)
@@ -42,6 +46,8 @@ class GeminiModel(AIModel):
 
 class ClaudeModel(AIModel):
     """Anthropic Claude AI model implementation."""
+
+    provider_name = "Anthropic Claude"
 
     def __init__(
         self, api_key: str, model_name: str = "claude-sonnet-4-5-20250929"
@@ -66,6 +72,8 @@ class ClaudeModel(AIModel):
 
 class OpenAIModel(AIModel):
     """OpenAI Responses API using an official API key, not a browser session."""
+
+    provider_name = "OpenAI"
 
     def __init__(
         self,

@@ -56,7 +56,7 @@
             <ul>
                 <li><strong>Usage Data:</strong> Information about how you use the Service, including file sizes, processing times, and feature usage</li>
                 <li><strong>Technical Data:</strong> File metadata, timestamps, and processing information</li>
-                <li><strong>Analytics Data:</strong> Anonymized usage statistics to improve our Service</li>
+                <li><strong>Analytics Data:</strong> Usage events linked to your Telegram ID, name and username, and to your Zoom ID and email if you connect Zoom</li>
             </ul>
         </div>
 
@@ -82,7 +82,7 @@
             <h3>4.1 AI Processing Services</h3>
             <ul>
                 <li><strong>Deepgram:</strong> For speech-to-text transcription and speaker diarization</li>
-                <li><strong>Anthropic Claude:</strong> For AI-powered summaries, speaker identification, and Q&A</li>
+                <li><strong>Google Gemini, Anthropic Claude or OpenAI:</strong> For AI-powered summaries, speaker identification, and Q&A</li>
                 <li><strong>ChromaDB:</strong> For semantic search and vector storage (stored locally)</li>
             </ul>
 
@@ -93,7 +93,7 @@
             </ul>
 
             <div class="highlight-box">
-                <p><strong>Important:</strong> Your audio/video content is sent to Deepgram and Anthropic for processing. Transcripts are sent to Claude for summarization and analysis. These services have their own privacy policies and security measures.</p>
+                <p><strong>Important:</strong> Your audio/video content is sent to Deepgram for transcription. Transcripts are sent to Google, Anthropic or OpenAI for summarization and analysis. These services have their own privacy policies and security measures.</p>
             </div>
         </div>
 
@@ -110,7 +110,7 @@
 
             <h3>5.2 Persistent Storage</h3>
             <ul>
-                <li><strong>Zoom Tokens:</strong> Stored securely in an encrypted database for automatic processing</li>
+                <li><strong>Zoom Tokens:</strong> Stored in our database for automatic processing until you uninstall our app in Zoom</li>
                 <li><strong>User Preferences:</strong> Settings like RAG indexing preferences are stored per user</li>
                 <li><strong>Indexed Transcripts:</strong> If you enable semantic search, transcript embeddings are stored in ChromaDB</li>
             </ul>
@@ -124,7 +124,7 @@
             <p>We implement appropriate technical and organizational measures to protect your data:</p>
             <ul>
                 <li>Encrypted transmission of all data (HTTPS/TLS)</li>
-                <li>Secure storage of authentication tokens</li>
+                <li>Zoom access used only to read your Zoom profile, cloud recordings and meeting participants</li>
                 <li>Regular security audits and updates</li>
                 <li>Access controls and logging</li>
                 <li>Automatic cleanup of temporary files</li>
@@ -176,7 +176,7 @@
 
         <div class="content-block">
             <h2>12. Analytics and Tracking</h2>
-            <p>We use PostHog for anonymized analytics to understand how users interact with our Service. This helps us improve functionality and user experience. Analytics data is aggregated and does not identify individual users.</p>
+            <p>We use PostHog to understand how users interact with our Service. Usage events are linked to your Telegram ID, name, username and language, and to your Zoom ID and email if you connect Zoom. They include file names, sizes and durations, but not the content of your recordings, transcripts or summaries.</p>
         </div>
 
         <div class="content-block">

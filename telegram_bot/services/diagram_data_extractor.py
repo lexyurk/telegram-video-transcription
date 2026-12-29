@@ -1,10 +1,45 @@
 """AI-powered diagram data extractor for analyzing transcripts and extracting diagram data."""
 
 import json
+import math
+import re
 
 from loguru import logger
 
 from telegram_bot.services.ai_model import AIModel
+
+
+def _filled_list(data: dict, key: str) -> list:
+    """Return a list from the model's answer. Nothing to draw is an error."""
+    items = data.get(key)
+    if not isinstance(items, list) or not items:
+        raise ValueError(f"The model returned no {key}")
+    return items
+
+
+def _links(data: dict, key: str) -> list[tuple]:
+    """Return links as tuples whose first two items are text."""
+    return [
+        (str(link[0]), str(link[1]), *link[2:])
+        for link in data.get(key) or []
+        if isinstance(link, list) and len(link) >= 2
+    ]
+
+
+def _number(value: object) -> float:
+    """Read a number, also from text such as "1,200", "$40" or "45%"."""
+    if isinstance(value, str):
+        text = re.sub(r"^[$€£₽]\s*|\s*[%$€£₽]$", "", value.strip())
+        # A comma or space followed by exactly three digits separates thousands.
+        if re.fullmatch(r"-?\d{1,3}([, \u00a0]\d{3})+(\.\d+)?", text):
+            text = re.sub(r"[, \u00a0]", "", text)
+        value = text
+    if isinstance(value, bool):
+        raise ValueError(f"Not a number: {value}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"Not a number: {value}")
+    return number
 
 
 class DiagramDataExtractor:
@@ -18,7 +53,12 @@ class DiagramDataExtractor:
         """Ask the model for JSON and parse it, with or without a Markdown fence."""
         result = (await self.ai_model.generate_text(prompt)).strip()
         result = result.removeprefix("```json").removeprefix("```").removesuffix("```")
-        return json.loads(result)
+        data = json.loads(result)
+        if not isinstance(data, dict):
+            raise ValueError("The model did not return a JSON object")
+        if "error" in data:
+            raise ValueError("The model returned an error instead of data")
+        return data
 
     async def analyze_transcript_for_diagram_type(self, transcript: str) -> str:
         """Analyze transcript and determine the best diagram type."""
@@ -127,27 +167,20 @@ Example format (labels will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
-            nodes = data.get("nodes", [])
-            edges = data.get("edges", [])
+        data = await self._generate_json(base_prompt)
+        nodes = [
+            {**node, "id": str(node["id"]), "label": str(node.get("label", node["id"]))}
+            for node in _filled_list(data, "nodes")
+        ]
+        node_ids = {node["id"] for node in nodes}
+        formatted_edges = [
+            edge for edge in _links(data, "edges") if node_ids.issuperset(edge[:2])
+        ]
 
-            formatted_edges = [tuple(edge) for edge in edges if len(edge) >= 2]
-
-            logger.info(
-                f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
-            )
-            return nodes, formatted_edges
-
-        except Exception as e:
-            logger.error(f"Error extracting flowchart data: {e}")
-            # Return simple fallback structure
-            return [
-                {"id": "client", "label": "Client App", "type": "service"},
-                {"id": "server", "label": "Backend Server", "type": "service"},
-                {"id": "database", "label": "Database", "type": "database"},
-                {"id": "cache", "label": "Cache Layer", "type": "cache"},
-            ], [("client", "server"), ("server", "database"), ("server", "cache")]
+        logger.info(
+            f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
+        )
+        return nodes, formatted_edges
 
     async def extract_relationship_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -202,27 +235,21 @@ Example format (names will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
-            entities = data.get("entities", [])
-            relationships = data.get("relationships", [])
-
-            formatted_relationships = [
-                tuple(rel) for rel in relationships if len(rel) >= 2
-            ]
-
-            logger.info(
-                f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
+        data = await self._generate_json(base_prompt)
+        formatted_relationships = _links(data, "relationships")
+        entities = [str(entity) for entity in _filled_list(data, "entities")]
+        # Relationships can name entities that the list lacks.
+        entities = list(
+            dict.fromkeys(
+                entities
+                + [name for link in formatted_relationships for name in link[:2]]
             )
-            return entities, formatted_relationships
+        )
 
-        except Exception as e:
-            logger.error(f"Error extracting relationship data: {e}")
-            # Return simple fallback
-            return ["Frontend", "Backend API", "Database"], [
-                ("Frontend", "Backend API", 4, "calls"),
-                ("Backend API", "Database", 5, "queries"),
-            ]
+        logger.info(
+            f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
+        )
+        return entities, formatted_relationships
 
     async def extract_timeline_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -272,42 +299,11 @@ Example format (labels will be in the transcript's language):
 Meeting Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
-            events = data.get("events", [])
+        data = await self._generate_json(base_prompt)
+        events = _filled_list(data, "events")
 
-            logger.info(f"Extracted timeline: {len(events)} events")
-            return events
-
-        except Exception as e:
-            logger.error(f"Error extracting timeline data: {e}")
-            # Return simple fallback
-            return [
-                {
-                    "label": "Meeting started",
-                    "order": 1,
-                    "type": "discussion",
-                    "timeframe": "today",
-                },
-                {
-                    "label": "Main topics discussed",
-                    "order": 2,
-                    "type": "discussion",
-                    "timeframe": "today",
-                },
-                {
-                    "label": "Action items identified",
-                    "order": 3,
-                    "type": "action",
-                    "timeframe": "today",
-                },
-                {
-                    "label": "Next steps planned",
-                    "order": 4,
-                    "type": "action",
-                    "timeframe": "upcoming",
-                },
-            ]
+        logger.info(f"Extracted timeline: {len(events)} events")
+        return events
 
     async def extract_hierarchy_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -369,22 +365,15 @@ Example format (labels will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
+        data = await self._generate_json(base_prompt)
 
-            logger.info(f"Extracted hierarchy: {len(data)} root nodes")
-            return data
+        if not any(
+            isinstance(children, dict | list) and children for children in data.values()
+        ):
+            raise ValueError("The model returned no hierarchy")
 
-        except Exception as e:
-            logger.error(f"Error extracting hierarchy data: {e}")
-            # Return simple fallback
-            return {
-                "Application Layer": {
-                    "Frontend": ["UI Components", "Client Logic"],
-                    "Backend": ["API Endpoints", "Business Logic"],
-                },
-                "Data Layer": ["Database", "Cache"],
-            }
+        logger.info(f"Extracted hierarchy: {len(data)} root nodes")
+        return data
 
     async def extract_chart_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -432,17 +421,17 @@ Example format (labels will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            parsed_data = await self._generate_json(base_prompt)
-            chart_data = parsed_data.get("data", {})
-            chart_type = parsed_data.get("chart_type", "bar")
+        parsed_data = await self._generate_json(base_prompt)
+        # One unreadable value fails the chart. Without it, shares would be wrong.
+        chart_data = {
+            str(name): _number(value)
+            for name, value in (parsed_data.get("data") or {}).items()
+        }
+        if not chart_data:
+            raise ValueError("The model returned no numbers")
+        chart_type = parsed_data.get("chart_type", "bar")
 
-            logger.info(
-                f"Extracted chart data: {len(chart_data)} categories, type: {chart_type}"
-            )
-            return chart_data, chart_type
-
-        except Exception as e:
-            logger.error(f"Error extracting chart data: {e}")
-            # Return simple fallback
-            return {"Service A": 100, "Service B": 150, "Service C": 75}, "bar"
+        logger.info(
+            f"Extracted chart data: {len(chart_data)} categories, type: {chart_type}"
+        )
+        return chart_data, chart_type

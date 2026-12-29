@@ -171,7 +171,7 @@ class TelegramTranscriptionBot:
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """Handle the /start command."""
-        ai_provider = self._ai_provider_label()
+        ai_provider = self.question_answering_service.ai_model.provider_name
         await update.message.reply_text(
             welcome_message(ai_provider), parse_mode="Markdown"
         )
@@ -411,7 +411,8 @@ Use `/memory on` to enable indexing
     ) -> None:
         """Handle the /help command."""
         await update.message.reply_text(
-            help_message(self._ai_provider_label()), parse_mode="Markdown"
+            help_message(self.question_answering_service.ai_model.provider_name),
+            parse_mode="Markdown",
         )
         user = update.effective_user
         logger.info(f"User {user.id} requested help")
@@ -437,7 +438,7 @@ Use `/memory on` to enable indexing
                 "**Examples:**\n"
                 "• `/diagram` - Creates a generic diagram\n"
                 "• `/diagram show the decision flow` - Creates a diagram focused on decisions\n"
-                "• `/diagram map the relationships between people` - Creates a relationship diagram\n\n"
+                "• `/diagram map the dependencies between services` - Creates a relationship diagram\n\n"
                 "The diagram will be generated based on the transcript content! 🎨",
                 parse_mode="Markdown",
             )
@@ -574,7 +575,7 @@ Use `/memory on` to enable indexing
                 return
 
             await processing_msg.edit_text(
-                f"{status_header}🧠 Generating answer with Claude Sonnet 4...",
+                f"{status_header}🧠 Generating answer...",
                 parse_mode="Markdown",
             )
             answer = (
@@ -870,16 +871,10 @@ Use `/memory on` to enable indexing
             return
         await update.message.reply_text(
             "📎 Please send me a video or audio file to transcribe!\n\n"
-            "💡 **New feature:** You can also reply to any transcript file with a question and I'll answer it using Claude Sonnet 4!\n\n"
+            "💡 **New feature:** You can also reply to any transcript file with a question and I'll answer it!\n\n"
             "Use /help to see supported formats and usage instructions.",
             parse_mode="Markdown",
         )
-
-    @staticmethod
-    def _ai_provider_label() -> str:
-        if get_settings().anthropic_api_key:
-            return "Claude Sonnet 4.5"
-        return "Gemini 2.5 Flash"
 
     def _is_supported_file_type(self, filename: str | None) -> bool:
         """Check if the file type is supported."""

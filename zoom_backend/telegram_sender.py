@@ -1,12 +1,16 @@
 """Send messages and files through the Telegram Bot API."""
 
+import os
+
 import httpx
 
 from telegram_bot.config import get_settings
 from telegram_bot.text import split_message
 
 
-async def _call(method: str, data: dict, file: tuple[str, str] | None = None) -> None:
+async def _call(
+    method: str, data: dict, file: tuple[str, str, str] | None = None
+) -> None:
     """Call a Bot API method as Markdown, then as plain text if Telegram rejects it."""
     url = f"https://api.telegram.org/bot{get_settings().telegram_bot_token}/{method}"
     async with httpx.AsyncClient(timeout=None if file else 30.0) as client:
@@ -14,9 +18,11 @@ async def _call(method: str, data: dict, file: tuple[str, str] | None = None) ->
         async def post(payload: dict) -> httpx.Response:
             if not file:
                 return await client.post(url, data=payload)
-            field, path = file
+            field, path, filename = file
             with open(path, "rb") as content:
-                return await client.post(url, data=payload, files={field: content})
+                return await client.post(
+                    url, data=payload, files={field: (filename, content)}
+                )
 
         try:
             response = await post({**data, "parse_mode": "Markdown"})
@@ -35,12 +41,20 @@ async def _call(method: str, data: dict, file: tuple[str, str] | None = None) ->
 
 
 async def send_telegram_audio(chat_id: int, path: str, caption: str) -> None:
-    await _call("sendAudio", {"chat_id": chat_id, "caption": caption}, ("audio", path))
-
-
-async def send_telegram_document(chat_id: int, path: str, caption: str) -> None:
     await _call(
-        "sendDocument", {"chat_id": chat_id, "caption": caption}, ("document", path)
+        "sendAudio",
+        {"chat_id": chat_id, "caption": caption},
+        ("audio", path, os.path.basename(path)),
+    )
+
+
+async def send_telegram_document(
+    chat_id: int, path: str, caption: str, filename: str
+) -> None:
+    await _call(
+        "sendDocument",
+        {"chat_id": chat_id, "caption": caption},
+        ("document", path, filename),
     )
 
 

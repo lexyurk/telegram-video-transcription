@@ -23,7 +23,9 @@ from telegram_bot.services.speaker_identification_service import (
 )
 from telegram_bot.services.summarization_service import SummarizationService
 from telegram_bot.services.transcription_service import TranscriptionService
+from telegram_bot.temp_files import temp_files
 from zoom_backend.db import (
+    claim_meeting,
     delete_connection,
     ensure_db,
     get_bridge_chat_id,
@@ -31,10 +33,9 @@ from zoom_backend.db import (
     get_conn,
     get_connection_by_zoom_user_id,
     get_telegram_user_id_for_zoom_user,
-    insert_recording_if_new,
+    release_meeting,
     save_connection,
     update_tokens_by_zoom_user_id,
-    upsert_meeting,
     upsert_user,
 )
 from zoom_backend.telegram_sender import (
@@ -217,24 +218,6 @@ async def zoom_webhook(request: Request, background_tasks: BackgroundTasks):
         with get_conn(settings.zoom_db_path) as conn:
             chat_id = get_chat_id_for_zoom_user(conn, zoom_user_id)
             telegram_user_id = get_telegram_user_id_for_zoom_user(conn, zoom_user_id)
-            # upsert meeting and recording rows for idempotency
-            meeting_id = upsert_meeting(
-                conn,
-                meeting_uuid,
-                obj.get("topic"),
-                obj.get("start_time"),
-                zoom_user_id,
-            )
-            # Mark new recordings; use file_id as unique key
-            for f in obj.get("recording_files", []):
-                file_id = f.get("id") or f.get("file_id") or f.get("download_url", "")
-                insert_recording_if_new(
-                    conn,
-                    meeting_id,
-                    file_id,
-                    f.get("recording_type"),
-                    f.get("download_url"),
-                )
         if not chat_id:
             _track(
                 telegram_user_id,
@@ -244,9 +227,15 @@ async def zoom_webhook(request: Request, background_tasks: BackgroundTasks):
             )
             return JSONResponse({"ok": True})
 
+        # Zoom sends both events for one meeting, and repeats events it thinks were lost.
+        with get_conn(settings.zoom_db_path) as conn:
+            if not claim_meeting(conn, meeting_uuid):
+                logger.info("Meeting {}... is already handled", str(meeting_uuid)[:10])
+                return JSONResponse({"ok": True})
+
         # Enqueue background processing to respond fast to Zoom
         background_tasks.add_task(
-            process_recording,
+            process_claimed_recording,
             meeting_uuid,
             zoom_user_id,
             int(chat_id),
@@ -416,6 +405,17 @@ async def _load_recording(
     return recording
 
 
+async def process_claimed_recording(meeting_uuid: str, *args: Any) -> None:
+    """Process a recording, and release its claim if nothing was delivered."""
+    delivered = False
+    try:
+        delivered = await process_recording(meeting_uuid, *args)
+    finally:
+        if not delivered:
+            with get_conn(get_settings().zoom_db_path) as conn:
+                release_meeting(conn, meeting_uuid)
+
+
 async def process_recording(
     meeting_uuid: str,
     zoom_user_id: str,
@@ -424,11 +424,18 @@ async def process_recording(
     topic: str | None = None,
     start_time: str | None = None,
     telegram_user_id: int | None = None,
-) -> None:
-    """Send a Zoom recording to Telegram with its transcript and summary."""
+) -> bool:
+    """Send a Zoom recording to Telegram with its transcript and summary.
+
+    Return whether the transcript was delivered.
+    """
+
+    def track(event: str, properties: dict | None = None) -> None:
+        _track(telegram_user_id, zoom_user_id, event, properties or {})
+
     access_token = await _get_access_token(zoom_user_id)
     if not access_token:
-        return
+        return False
     recording = await _load_recording(
         access_token,
         meeting_uuid,
@@ -441,84 +448,97 @@ async def process_recording(
     files = recording.get("recording_files", [])
     if not files:
         logger.error("No recording files found for meeting {}", meeting_uuid)
-        return
+        return False
     audio = next(
         (f for f in files if f.get("recording_type") == "audio_only"), files[0]
     )
-    path = await download_audio(
-        audio["download_url"], recording.get("download_access_token") or access_token
-    )
-
-    def track(event: str, properties: dict | None = None) -> None:
-        _track(telegram_user_id, zoom_user_id, event, properties or {})
-
-    track("zoom_recording_audio_downloaded", {"meeting_uuid": meeting_uuid})
     topic, start_time = recording.get("topic", ""), recording.get("start_time", "")
-    await send_telegram_audio(
-        chat_id,
-        path,
-        f"✅ Zoom recording processed\nTopic: {topic}\nStart: {start_time}",
-    )
 
-    try:
-        transcript, segments = await TranscriptionService().transcribe_with_segments(
-            path
-        )
-        if not transcript:
-            await send_message(
-                chat_id, "⚠️ Could not create transcript from Zoom recording."
-            )
-            track("zoom_transcription_failed")
-            return
-        track("zoom_recording_transcribed", {"chars": len(transcript)})
-        participants: list[str] = []
+    delivered = False
+    with temp_files() as paths:
         try:
-            transcript, participants = await _apply_speaker_names(
-                transcript, recording, audio, segments, access_token, meeting_uuid
+            path = await download_audio(
+                audio["download_url"],
+                recording.get("download_access_token") or access_token,
+            )
+            paths.append(path)
+            track("zoom_recording_audio_downloaded", {"meeting_uuid": meeting_uuid})
+            caption = (
+                f"✅ Zoom recording processed\nTopic: {topic}\nStart: {start_time}"
+            )
+            try:
+                await send_telegram_audio(chat_id, path, caption)
+            except Exception as e:
+                # Bots cannot upload files over 50 MB. The transcript matters more.
+                logger.warning("Failed to send Zoom audio: {}", e)
+                await send_message(
+                    chat_id,
+                    f"{caption}\n⚠️ Could not send the audio file. The transcript follows.",
+                )
+
+            (
+                transcript,
+                segments,
+            ) = await TranscriptionService().transcribe_with_segments(path)
+            if not transcript:
+                await send_message(
+                    chat_id, "⚠️ Could not create transcript from Zoom recording."
+                )
+                track("zoom_transcription_failed")
+                return False
+            track("zoom_recording_transcribed", {"chars": len(transcript)})
+            participants: list[str] = []
+            try:
+                transcript, participants = await _apply_speaker_names(
+                    transcript, recording, audio, segments, access_token, meeting_uuid
+                )
+            except Exception as e:
+                # Names are optional. Still deliver the transcript.
+                logger.warning("Failed to apply Zoom speaker names: {}", e)
+
+            # The metadata may have been completed while waiting for the names.
+            topic = recording.get("topic", "")
+            started_at = _parse_zoom_time(recording.get("start_time"))
+            recording_date = started_at and started_at.strftime("%B %d, %Y at %H:%M")
+            dated_transcript = (
+                f"Recording Date: {recording_date}\n\n{transcript}"
+                if recording_date
+                else transcript
+            )
+            timestamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+            filename = f"transcript_{timestamp}.txt"
+            transcript_path = await FileService().create_text_file(
+                dated_transcript, filename
+            )
+            paths.append(transcript_path)
+            await send_telegram_document(
+                chat_id, transcript_path, f"📄 Transcript from Zoom: {topic}", filename
+            )
+            delivered = True
+
+            summary = await SummarizationService().create_summary_with_action_points(
+                transcript, recording_date=recording_date
+            )
+            if summary:
+                await send_long_message(
+                    chat_id, f"📋 *Summary & Action Points*\n\n{summary}"
+                )
+                track("zoom_summary_succeeded", {"chars": len(summary)})
+
+            await forward_to_bridge(
+                zoom_user_id=zoom_user_id,
+                topic=recording.get("topic", "Unknown"),
+                transcript_with_date=dated_transcript,
+                summary=summary,
+                recording_date=recording_date,
+                meeting_uuid=meeting_uuid,
+                participants=participants,
             )
         except Exception as e:
-            # Names are optional. Still deliver the transcript.
-            logger.warning("Failed to apply Zoom speaker names: {}", e)
-
-        # The metadata may have been completed while waiting for the names.
-        topic = recording.get("topic", "")
-        started_at = _parse_zoom_time(recording.get("start_time"))
-        recording_date = started_at and started_at.strftime("%B %d, %Y at %H:%M")
-        dated_transcript = (
-            f"Recording Date: {recording_date}\n\n{transcript}"
-            if recording_date
-            else transcript
-        )
-        timestamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
-        transcript_path = await FileService().create_text_file(
-            dated_transcript, f"transcript_{timestamp}.txt"
-        )
-        await send_telegram_document(
-            chat_id, transcript_path, f"📄 Transcript from Zoom: {topic}"
-        )
-
-        summary = await SummarizationService().create_summary_with_action_points(
-            transcript, recording_date=recording_date
-        )
-        if summary:
-            await send_long_message(
-                chat_id, f"📋 *Summary & Action Points*\n\n{summary}"
-            )
-            track("zoom_summary_succeeded", {"chars": len(summary)})
-
-        await forward_to_bridge(
-            zoom_user_id=zoom_user_id,
-            topic=recording.get("topic", "Unknown"),
-            transcript_with_date=dated_transcript,
-            summary=summary,
-            recording_date=recording_date,
-            meeting_uuid=meeting_uuid,
-            participants=participants,
-        )
-    except Exception as e:
-        logger.exception("Processing Zoom recording {} failed", meeting_uuid)
-        await send_message(chat_id, f"⚠️ Post-processing error: {e}")
-        track("zoom_processing_error", {"error": str(e)[:200]})
+            logger.exception("Processing Zoom recording {} failed", meeting_uuid)
+            await send_message(chat_id, f"⚠️ Post-processing error: {e}")
+            track("zoom_processing_error", {"error": str(e)[:200]})
+    return delivered
 
 
 async def forward_to_bridge(
@@ -565,9 +585,11 @@ async def forward_to_bridge(
         transcript_path = await file_service.create_text_file(
             transcript_with_date, filename
         )
-        await send_telegram_document(
-            bridge_chat_id, transcript_path, f"📄 Transcript: {topic}"
-        )
+        with temp_files() as paths:
+            paths.append(transcript_path)
+            await send_telegram_document(
+                bridge_chat_id, transcript_path, f"📄 Transcript: {topic}", filename
+            )
 
         # 3. Summary as text message
         if summary:

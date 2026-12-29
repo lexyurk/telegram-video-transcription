@@ -32,29 +32,7 @@ def ensure_db(path: str) -> None:
             """
         )
         conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS meetings (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                zoom_meeting_uuid TEXT,
-                topic TEXT,
-                start_time TEXT,
-                owner_zoom_user_id TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS recordings (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                meeting_id INTEGER,
-                file_id TEXT,
-                file_type TEXT,
-                download_url TEXT,
-                status TEXT,
-                UNIQUE(meeting_id, file_id),
-                FOREIGN KEY(meeting_id) REFERENCES meetings(id)
-            )
-            """
+            "CREATE TABLE IF NOT EXISTS delivered_meetings (zoom_meeting_uuid TEXT PRIMARY KEY)"
         )
         # Migration: add bridge_chat_id column to zoom_connections if missing
         _migrate_add_bridge_chat_id(conn)
@@ -172,47 +150,19 @@ def delete_connection(conn: sqlite3.Connection, zoom_user_id: str) -> None:
     conn.execute("DELETE FROM zoom_connections WHERE zoom_user_id = ?", (zoom_user_id,))
 
 
-def upsert_meeting(
-    conn: sqlite3.Connection,
-    zoom_meeting_uuid: str,
-    topic: str | None,
-    start_time: str | None,
-    owner_zoom_user_id: str | None,
-) -> int:
-    cur = conn.execute(
-        "SELECT id FROM meetings WHERE zoom_meeting_uuid = ?",
+def mark_delivered(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO delivered_meetings(zoom_meeting_uuid) VALUES(?)",
         (zoom_meeting_uuid,),
     )
-    row = cur.fetchone()
-    if row:
-        meeting_id = int(row[0])
-        conn.execute(
-            "UPDATE meetings SET topic = ?, start_time = ?, owner_zoom_user_id = ? WHERE id = ?",
-            (topic, start_time, owner_zoom_user_id, meeting_id),
-        )
-        return meeting_id
+
+
+def is_delivered(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> bool:
     cur = conn.execute(
-        "INSERT INTO meetings(zoom_meeting_uuid, topic, start_time, owner_zoom_user_id) VALUES(?, ?, ?, ?)",
-        (zoom_meeting_uuid, topic, start_time, owner_zoom_user_id),
+        "SELECT 1 FROM delivered_meetings WHERE zoom_meeting_uuid = ?",
+        (zoom_meeting_uuid,),
     )
-    return int(cur.lastrowid)
-
-
-def insert_recording_if_new(
-    conn: sqlite3.Connection,
-    meeting_id: int,
-    file_id: str,
-    file_type: str | None,
-    download_url: str | None,
-) -> bool:
-    try:
-        conn.execute(
-            "INSERT INTO recordings(meeting_id, file_id, file_type, download_url, status) VALUES(?, ?, ?, ?, ?)",
-            (meeting_id, file_id, file_type, download_url, "queued"),
-        )
-        return True
-    except sqlite3.IntegrityError:
-        return False
+    return cur.fetchone() is not None
 
 
 def get_connection_by_telegram_user_id(

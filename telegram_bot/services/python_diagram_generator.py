@@ -1,7 +1,8 @@
 """Python-based diagram generator for creating visual diagrams from transcripts."""
 
+import os
+import tempfile
 import textwrap
-from datetime import datetime
 
 import matplotlib.pyplot as plt
 import networkx as nx
@@ -80,8 +81,8 @@ class PythonDiagramGenerator:
 
     def _save(self, fig) -> str:
         """Write the figure to a PNG file, close it, and return the path."""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = f"/tmp/python_diagram_{timestamp}.png"
+        fd, output_path = tempfile.mkstemp(prefix="diagram_", suffix=".png")
+        os.close(fd)
         plt.tight_layout()
         plt.savefig(
             output_path,

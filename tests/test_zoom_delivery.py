@@ -345,6 +345,9 @@ def test_restarted_recording_gives_one_transcript(
     )
     servers.sleep.assert_not_awaited()
     assert list(temp_dir.iterdir()) == []
+    from zoom_backend import app as backend
+
+    assert backend._known_files == {}
 
 
 def test_unnamed_speakers_of_two_parts_are_not_mixed_up(two_parts, post_event, servers):

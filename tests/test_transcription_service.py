@@ -116,6 +116,6 @@ async def test_silence_is_not_a_failure(tmp_path):
 
 @pytest.mark.asyncio
 async def test_speech_without_a_transcript_is_a_failure(tmp_path):
-    words = [{"word": "lost", "speaker": 0, "start": 0.0, "end": 1.0}]
+    words = [{"word": "lost", "start": 0.0, "end": 1.0}]
     result = await _transcribe(tmp_path, {"transcript": None, "words": words})
     assert result == (None, [])

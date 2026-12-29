@@ -445,8 +445,13 @@ def test_retry_sends_only_the_audio_that_did_not_arrive(two_parts, post_event, s
 
 def test_part_published_during_processing_is_included(two_parts, post_event, servers):
     only_first = [file for file in PARTS if file.get("id") == "first"]
-    servers.early_recordings = [{**RECORDING, "recording_files": only_first}]
-    post_event("recording.completed")
+
+    async def publish(_):
+        RECORDING["recording_files"] = PARTS
+
+    servers.sleep.side_effect = publish
+    with patch.dict(RECORDING, recording_files=only_first):
+        post_event("recording.completed")
     assert _document(servers) == (
         "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
     )
@@ -472,3 +477,40 @@ def test_two_people_with_one_name_are_not_matched_across_parts(
     assert _document(servers) == (
         "Sam (1): Morning\n\nSam (2): Hi\n\nSam (3): Back again\n\nAlice: Yes"
     )
+
+
+def test_part_named_only_by_the_webhook_is_included(two_parts, post_event, servers):
+    only_first = [file for file in PARTS if "first" in file["download_url"]]
+    servers.early_recordings = [{**RECORDING, "recording_files": only_first}]
+    post_event("recording.completed")
+    assert "Morning" in _document(servers) and "Back again" in _document(servers)
+
+
+def test_shared_zoom_transcript_does_not_name_a_part_from_its_neighbour(
+    two_parts, post_event, servers
+):
+    audio = [
+        *_part("first", "10:00:00", "10:10:00")[:1],
+        *_part("second", "10:10:05", "10:20:00")[:1],
+    ]
+    whole = _part("whole", "10:00:00", "10:20:00")[1]
+    late = _vtt("Alice", "Bob").replace("00:00:", "00:09:").replace("09:0", "09:5")
+    servers.files["/rec/whole.vtt"] = late
+    with patch.dict(RECORDING, recording_files=[*audio, whole]):
+        post_event("recording.completed")
+    assert "Speaker 2: Back again\n\nSpeaker 3: Yes" in _document(servers)
+
+
+@pytest.mark.parametrize("retry_id", ["first", "first in another format"])
+def test_retry_of_one_part_does_not_send_its_audio_again(
+    two_parts, post_event, servers, retry_id
+):
+    audio, transcript = _part("first", "10:00:00", "10:10:00")
+    servers.failing = {"sendDocument"}
+    with patch.dict(RECORDING, recording_files=[audio, transcript]):
+        post_event("recording.completed")
+        servers.failing = set()
+        RECORDING["recording_files"] = [{**audio, "id": retry_id}, transcript]
+        post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 1
+    assert _document(servers) == "Alice: Morning\n\nBob: Hi"

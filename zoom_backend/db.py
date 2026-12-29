@@ -165,22 +165,22 @@ def is_delivered(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> bool:
     return cur.fetchone() is not None
 
 
-def _audio_key(zoom_meeting_uuid: str, file_id: str) -> str:
+def _audio_key(zoom_meeting_uuid: str, audio_id: str) -> str:
     # Meeting UUIDs have no spaces, so this is never the key of a whole meeting.
-    return f"{zoom_meeting_uuid} audio {file_id}"
+    return f"{zoom_meeting_uuid} audio {audio_id}"
 
 
 def mark_audio_sent(
-    conn: sqlite3.Connection, zoom_meeting_uuid: str, file_id: str
+    conn: sqlite3.Connection, zoom_meeting_uuid: str, audio_id: str
 ) -> None:
     """Remember a sent audio file, so that a retry does not send it again."""
-    mark_delivered(conn, _audio_key(zoom_meeting_uuid, file_id))
+    mark_delivered(conn, _audio_key(zoom_meeting_uuid, audio_id))
 
 
 def is_audio_sent(
-    conn: sqlite3.Connection, zoom_meeting_uuid: str, file_id: str
+    conn: sqlite3.Connection, zoom_meeting_uuid: str, audio_id: str
 ) -> bool:
-    return is_delivered(conn, _audio_key(zoom_meeting_uuid, file_id))
+    return is_delivered(conn, _audio_key(zoom_meeting_uuid, audio_id))
 
 
 def get_connection_by_telegram_user_id(

@@ -41,6 +41,23 @@ class Part:
         ]
         return first + max(numbers, default=-1) + 1
 
+    def own_cues(
+        self, cues: list[dict[str, Any]], offset: float
+    ) -> list[dict[str, Any]]:
+        """Return the cues spoken in this part, timed from its start.
+
+        One transcript can cover the whole meeting. `offset` is where this part
+        starts in it.
+        """
+        start = recording_start(self.file)
+        end = parse_zoom_time(self.file.get("recording_end"))
+        length = (end - start).total_seconds() if start and end else float("inf")
+        shifted = [
+            {**cue, "start": cue["start"] - offset, "end": cue["end"] - offset}
+            for cue in cues
+        ]
+        return [cue for cue in shifted if cue["end"] > 0 and cue["start"] < length]
+
 
 def parse_zoom_time(value: str | None) -> datetime | None:
     try:
@@ -50,7 +67,7 @@ def parse_zoom_time(value: str | None) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _start(file: dict[str, Any]) -> datetime | None:
+def recording_start(file: dict[str, Any]) -> datetime | None:
     return parse_zoom_time(file.get("recording_start"))
 
 
@@ -59,7 +76,7 @@ def _same_time(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
     Parts recorded one after the other can overlap by a moment.
     """
-    a_start, b_start = _start(a), _start(b)
+    a_start, b_start = recording_start(a), recording_start(b)
     if not a_start or not b_start:
         return False
     a_end = parse_zoom_time(a.get("recording_end")) or a_start
@@ -75,8 +92,10 @@ def _is_audio(file: dict[str, Any]) -> bool:
 def _is_another_part(file: dict[str, Any], part: dict[str, Any]) -> bool:
     """Tell if a file is a different part, not another format of the same one."""
     if _is_audio(file) and _is_audio(part):
-        return _start(file) is None or _start(file) != _start(part)
-    if not _start(file) or not _start(part):
+        return recording_start(file) is None or recording_start(
+            file
+        ) != recording_start(part)
+    if not recording_start(file) or not recording_start(part):
         return False
     return not _same_time(file, part)
 
@@ -92,7 +111,7 @@ def split_into_parts(media: list[dict[str, Any]]) -> list[Part]:
     ):
         if all(_is_another_part(file, part) for part in files):
             files.append(file)
-    files.sort(key=lambda f: _start(f) or datetime.max.replace(tzinfo=UTC))
+    files.sort(key=lambda f: recording_start(f) or datetime.max.replace(tzinfo=UTC))
     return [Part(file) for file in files]
 
 
@@ -124,8 +143,8 @@ def find_part_transcript(
     Also return how many seconds after the transcript's zero the part starts.
     Without a match in time, no transcript is better than one of another part.
     """
-    start = _start(part.file)
+    start = recording_start(part.file)
     file = pick_transcript_file([f for f in files if _same_time(f, part.file)])
     if not file:
         return None, 0.0
-    return file, (start - _start(file)).total_seconds()
+    return file, (start - recording_start(file)).total_seconds()

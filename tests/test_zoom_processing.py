@@ -241,3 +241,13 @@ def test_transcript_with_the_same_start_wins_over_one_that_ends_late():
     late = dict(_file("vtt A", None, "10:00:00", "10:15:01"), file_type="TRANSCRIPT")
     own = dict(_file("vtt B", None, "10:15:00", "10:25:00"), file_type="TRANSCRIPT")
     assert find_part_transcript(Part(B), [late, own]) == (own, 0.0)
+
+
+def test_part_uses_only_names_spoken_during_it():
+    times = {"before": 890, "first": 899, "last": 1499, "after": 1501}
+    cues = [{"start": t, "end": t + 5, "name": name} for name, t in times.items()]
+    own = Part(B).own_cues(cues, 900.0)
+    assert [(cue["name"], cue["start"]) for cue in own] == [
+        ("first", -1),
+        ("last", 599),
+    ]

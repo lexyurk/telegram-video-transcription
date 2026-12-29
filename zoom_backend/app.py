@@ -45,6 +45,7 @@ from zoom_backend.parts import (
     find_part_transcript,
     label_names,
     parse_zoom_time,
+    recording_start,
     split_into_parts,
 )
 from zoom_backend.telegram_sender import (
@@ -340,9 +341,8 @@ async def _match_names(
         hint = _offset_hint(
             recording.get("start_time"), part.file.get("recording_start"), cues
         )
-    for cue in cues:
-        cue["start"] -= offset
-        cue["end"] -= offset
+    else:
+        cues = part.own_cues(cues, offset)
     names = match_speaker_names(part.segments, cues, hint)
     logger.info("Matched {} speakers to {} VTT cues", len(names), len(cues))
     return names
@@ -415,6 +415,10 @@ def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _timed_media(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [f for f in _media_files({"recording_files": files}) if recording_start(f)]
+
+
 async def _transcribe(parts: list[Part]) -> bool:
     """Transcribe all parts. Return False if one failed or nobody speaks in any."""
     service, next_speaker = TranscriptionService(), 0
@@ -436,6 +440,12 @@ async def _load_recording(
     for _ in range(2):
         try:
             _merge(recording, await fetch_recording(access_token, meeting_uuid))
+            if recording.get("recording_files"):
+                # Zoom's list can lack a part that the webhook already named.
+                recording["recording_files"] = [
+                    *recording["recording_files"],
+                    *_timed_media(fallback["recording_files"]),
+                ]
             return recording
         except (httpx.HTTPError, ValueError) as e:
             body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
@@ -513,9 +523,10 @@ async def process_recording(
             )
             unsent = []
             for number, part in enumerate(parts, 1):
-                file_id = part.file.get("id")
+                # Another format of the same part has another ID, but the same start.
+                audio_id = part.file.get("recording_start") or part.file.get("id")
                 with get_conn(get_settings().zoom_db_path) as conn:
-                    if file_id and is_audio_sent(conn, meeting_uuid, file_id):
+                    if audio_id and is_audio_sent(conn, meeting_uuid, audio_id):
                         continue
                 position = f"\nPart {number} of {len(parts)}" if len(parts) > 1 else ""
                 try:
@@ -525,9 +536,9 @@ async def process_recording(
                     logger.warning("Failed to send Zoom audio: {}", e)
                     unsent.append(str(number))
                     continue
-                if file_id:
+                if audio_id:
                     with get_conn(get_settings().zoom_db_path) as conn:
-                        mark_audio_sent(conn, meeting_uuid, file_id)
+                        mark_audio_sent(conn, meeting_uuid, audio_id)
             audio_note = ""
             if unsent:
                 which = f" (part {', '.join(unsent)})" if len(parts) > 1 else ""
@@ -549,13 +560,17 @@ async def process_recording(
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
-            if len(split_into_parts(_media_files(recording))) > len(parts):
+            # Files without a start cannot be told apart, so they could restart forever.
+            known = _timed_media(
+                recording["recording_files"] + [part.file for part in parts]
+            )
+            if len(split_into_parts(known)) > len(parts):
                 logger.info("Zoom published another part of {}", meeting_uuid)
                 await process_recording(
                     meeting_uuid,
                     zoom_user_id,
                     chat_id,
-                    recording["recording_files"],
+                    known,
                     topic,
                     start_time,
                     telegram_user_id,

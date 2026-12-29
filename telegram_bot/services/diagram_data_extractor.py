@@ -1,7 +1,6 @@
 """AI-powered diagram data extractor for analyzing transcripts and extracting diagram data."""
 
 import json
-from typing import Dict, List, Optional, Tuple
 
 from loguru import logger
 
@@ -64,8 +63,8 @@ Technical Discussion Transcript:
             return "flowchart"  # Default fallback
 
     async def extract_flowchart_data(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> Tuple[List[Dict], List[Tuple]]:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> tuple[list[dict], list[tuple]]:
         """Extract nodes and edges for a flowchart focused on system architecture."""
         base_prompt = """Analyze the following technical discussion and extract a system architecture diagram showing the TECHNICAL COMPONENTS and their interactions.
 
@@ -161,8 +160,8 @@ Technical Discussion Transcript:
             ], [("client", "server"), ("server", "database"), ("server", "cache")]
 
     async def extract_relationship_data(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> Tuple[List[str], List[Tuple]]:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> tuple[list[str], list[tuple]]:
         """Extract technical entities and their relationships."""
         base_prompt = """Analyze the following technical discussion and extract relationships between technical components, systems, databases, and services.
 
@@ -250,8 +249,8 @@ Technical Discussion Transcript:
             ]
 
     async def extract_timeline_data(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> List[Dict]:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> list[dict]:
         """Extract timeline events from meeting content."""
         base_prompt = """Analyze the following meeting transcript and extract chronological events, milestones, or sequential discussion points for a timeline.
 
@@ -347,8 +346,8 @@ Meeting Transcript:
             ]
 
     async def extract_hierarchy_data(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> Dict:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> dict:
         """Extract technical hierarchical structure from discussion."""
         base_prompt = """Analyze the following technical discussion and extract a hierarchical structure representing the SYSTEM ARCHITECTURE LAYERS or COMPONENT HIERARCHY.
 
@@ -436,8 +435,8 @@ Technical Discussion Transcript:
             }
 
     async def extract_chart_data(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> Tuple[Dict, str]:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> tuple[dict, str]:
         """Extract technical metrics and performance data for visualization."""
         base_prompt = """Analyze the following technical discussion and extract quantitative metrics or performance data that could be visualized as a chart.
 

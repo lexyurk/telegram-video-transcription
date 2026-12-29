@@ -2,7 +2,6 @@
 
 import json
 import re
-from typing import Dict, Optional, Set
 from collections import Counter
 
 from loguru import logger
@@ -18,8 +17,8 @@ class SpeakerIdentificationService:
         self.ai_model = ai_model or create_ai_model()
 
     def _disambiguate_speaker_names(
-        self, speaker_names: Dict[str, str]
-    ) -> Dict[str, str]:
+        self, speaker_names: dict[str, str]
+    ) -> dict[str, str]:
         """
         Disambiguate speaker names by adding suffixes when multiple speakers have the same name.
 
@@ -79,7 +78,7 @@ class SpeakerIdentificationService:
         Supports English and Russian diarization labels like "Speaker 0:" or "Спикер 1:".
         """
         ordered_ids: list[str] = []
-        seen: Set[str] = set()
+        seen: set[str] = set()
         line_pattern = re.compile(r"^(?:Speaker|Спикер)\s*(\d+)\s*:\s*", re.IGNORECASE)
         for raw_line in transcript.split("\n"):
             line = raw_line.strip()
@@ -94,7 +93,7 @@ class SpeakerIdentificationService:
 
     def _map_external_names_by_first_occurrence(
         self, transcript: str, external_names: list[str]
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         """
         Map diarization speaker IDs to external names by order of first appearance in the transcript.
         Extra names are ignored; if fewer names than speakers, remaining speakers are unmapped.
@@ -112,14 +111,14 @@ class SpeakerIdentificationService:
         if not cleaned_names:
             return {}
         speaker_ids = self._collect_speaker_ids_in_order(transcript)
-        mapping: Dict[str, str] = {}
+        mapping: dict[str, str] = {}
         for idx, sid in enumerate(speaker_ids):
             if idx >= len(cleaned_names):
                 break
             mapping[sid] = cleaned_names[idx]
         return mapping
 
-    async def identify_speakers(self, transcript: str) -> Dict[str, str] | None:
+    async def identify_speakers(self, transcript: str) -> dict[str, str] | None:
         """
         Identify speaker names from the transcript using AI.
 
@@ -225,7 +224,7 @@ Transcript:
             logger.error(f"Error identifying speakers: {e}")
             return None
 
-    def _extract_explicit_self_introductions(self, transcript: str) -> Dict[str, str]:
+    def _extract_explicit_self_introductions(self, transcript: str) -> dict[str, str]:
         """
         Extract names from explicit self-introduction phrases tied to specific speakers.
 
@@ -236,7 +235,7 @@ Transcript:
 
         Returns a mapping of speaker number to detected name.
         """
-        names: Dict[str, str] = {}
+        names: dict[str, str] = {}
         line_pattern = re.compile(
             r"^(?:Speaker|Спикер)\s*(\d+)\s*:\s*(.*)$", re.IGNORECASE
         )
@@ -269,7 +268,7 @@ Transcript:
         return names
 
     def replace_speaker_labels(
-        self, transcript: str, speaker_names: Dict[str, str]
+        self, transcript: str, speaker_names: dict[str, str]
     ) -> str:
         """
         Replace generic speaker labels with actual names in the transcript.
@@ -304,7 +303,7 @@ Transcript:
     async def process_transcript_with_speaker_names(
         self,
         transcript: str,
-        external_candidate_names: Optional[list[str]] = None,
+        external_candidate_names: list[str] | None = None,
         prefer_external: bool = True,
     ) -> str:
         """
@@ -319,7 +318,7 @@ Transcript:
         """
         try:
             # If external names are provided (e.g., from Zoom), try them first depending on preference
-            speaker_names: Dict[str, str] | None = None
+            speaker_names: dict[str, str] | None = None
             if external_candidate_names and prefer_external:
                 try:
                     mapped = self._map_external_names_by_first_occurrence(

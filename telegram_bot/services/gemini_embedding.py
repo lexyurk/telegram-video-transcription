@@ -1,6 +1,7 @@
 """Embedding function that uses Gemini's embedding API."""
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from google import genai
 from loguru import logger

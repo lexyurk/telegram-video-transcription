@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from loguru import logger
 
@@ -16,7 +16,7 @@ from telegram_bot.services.rag_intent_parser import ParsedIntent
 class RAGStorageService:
     """Persist RAG-related state (indexing preferences, projects, meetings)."""
 
-    def __init__(self, db_path: Optional[str] = None) -> None:
+    def __init__(self, db_path: str | None = None) -> None:
         settings = get_settings()
         self.db_path = Path(db_path or settings.rag_db_path)
         self.default_enabled = bool(settings.rag_enable_default)
@@ -100,7 +100,7 @@ class RAGStorageService:
             )
         logger.info("Set indexing for user {} chat {} to {}", user_id, chat_id, enabled)
 
-    def purge_user(self, user_id: int, chat_id: Optional[int] = None) -> None:
+    def purge_user(self, user_id: int, chat_id: int | None = None) -> None:
         """Delete all RAG data for a user (optionally scoped to chat)."""
         with self._connect() as conn:
             if chat_id is not None:
@@ -168,7 +168,7 @@ class RAGStorageService:
             )
         logger.debug("Cached segmentation plan for meeting {}", meeting_id)
 
-    def get_segmentation_plan(self, meeting_id: str) -> Optional[dict[str, Any]]:
+    def get_segmentation_plan(self, meeting_id: str) -> dict[str, Any] | None:
         """Retrieve cached segmentation plan for a meeting."""
         with self._connect() as conn:
             cur = conn.execute(
@@ -223,6 +223,6 @@ class RAGStorageService:
         """Store last parsed intent for follow-up queries."""
         self._last_intent[user_id] = asdict(intent)
 
-    def get_last_intent(self, user_id: int) -> Optional[dict]:
+    def get_last_intent(self, user_id: int) -> dict | None:
         """Retrieve last parsed intent for follow-up context."""
         return self._last_intent.get(user_id)

@@ -1,7 +1,6 @@
 """Python-based diagram generator for creating visual diagrams from transcripts."""
 
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
 
 import matplotlib.pyplot as plt
 import networkx as nx
@@ -55,8 +54,8 @@ class PythonDiagramGenerator:
         self.dpi = 100
 
     async def create_flowchart(
-        self, nodes: List[Dict], edges: List[Tuple], title: str = "System Architecture"
-    ) -> Optional[str]:
+        self, nodes: list[dict], edges: list[tuple], title: str = "System Architecture"
+    ) -> str | None:
         """Create a flowchart diagram optimized for system architecture visualization."""
         try:
             # Create directed graph
@@ -250,10 +249,10 @@ class PythonDiagramGenerator:
 
     async def create_relationship_diagram(
         self,
-        entities: List[str],
-        relationships: List[Tuple],
+        entities: list[str],
+        relationships: list[tuple],
         title: str = "System Dependencies",
-    ) -> Optional[str]:
+    ) -> str | None:
         """Create a relationship/network diagram for technical dependencies and connections."""
         try:
             # Create directed graph for technical dependencies
@@ -396,8 +395,8 @@ class PythonDiagramGenerator:
             return None
 
     async def create_timeline_diagram(
-        self, events: List[Dict], title: str = "Timeline"
-    ) -> Optional[str]:
+        self, events: list[dict], title: str = "Timeline"
+    ) -> str | None:
         """Create a timeline diagram for meeting events and milestones."""
         try:
             # Create figure
@@ -535,8 +534,8 @@ class PythonDiagramGenerator:
             return None
 
     async def create_hierarchy_diagram(
-        self, hierarchy: Dict, title: str = "Hierarchy"
-    ) -> Optional[str]:
+        self, hierarchy: dict, title: str = "Hierarchy"
+    ) -> str | None:
         """Create a hierarchical/organizational diagram."""
         try:
             # Create directed graph
@@ -647,8 +646,8 @@ class PythonDiagramGenerator:
             return None
 
     async def create_simple_chart(
-        self, data: Dict, chart_type: str = "bar", title: str = "Chart"
-    ) -> Optional[str]:
+        self, data: dict, chart_type: str = "bar", title: str = "Chart"
+    ) -> str | None:
         """Create a simple chart (bar, pie, etc.) for meeting data."""
         try:
             # Create figure

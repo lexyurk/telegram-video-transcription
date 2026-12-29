@@ -2,15 +2,15 @@
 
 import asyncio
 import json
-from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any
+
 from loguru import logger
 
 
 class MediaInfoService:
     """Service for extracting metadata from media files using ffprobe."""
 
-    async def get_media_duration(self, file_path: str) -> Optional[float]:
+    async def get_media_duration(self, file_path: str) -> float | None:
         """
         Extract duration in seconds from a media file using ffprobe.
 
@@ -74,7 +74,7 @@ class MediaInfoService:
             logger.error(f"Error extracting media duration: {e}")
             return None
 
-    async def get_media_info(self, file_path: str) -> Dict[str, Any]:
+    async def get_media_info(self, file_path: str) -> dict[str, Any]:
         """
         Extract comprehensive media information from a file.
 

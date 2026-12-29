@@ -1,12 +1,12 @@
 """Tests for the AI model abstraction."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from telegram_bot.services.ai_model import (
-    AIModel,
-    GeminiModel,
     ClaudeModel,
+    GeminiModel,
     create_ai_model,
 )
 

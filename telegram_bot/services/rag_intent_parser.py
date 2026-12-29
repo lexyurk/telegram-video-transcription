@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from loguru import logger
 
@@ -19,18 +19,18 @@ class ParsedIntent:
     topics: list[str]
     follow_up: bool
     confidence: float
-    uncertainty_reason: Optional[str]
+    uncertainty_reason: str | None
 
 
 class RAGIntentParser:
     """Parse free-form Telegram messages into structured RAG intents."""
 
-    def __init__(self, ai_model: Optional[AIModel] = None) -> None:
+    def __init__(self, ai_model: AIModel | None = None) -> None:
         self.ai_model = ai_model or create_ai_model()
         logger.info("RAG intent parser initialized")
 
     async def parse(
-        self, message: str, context: Optional[dict[str, Any]] = None
+        self, message: str, context: dict[str, Any] | None = None
     ) -> ParsedIntent:
         """Parse a free-form message into a structured intent."""
 

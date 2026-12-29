@@ -3,8 +3,6 @@
 
 import asyncio
 import os
-import tempfile
-from pathlib import Path
 
 # Add the project root to Python path
 import sys

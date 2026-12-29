@@ -1,7 +1,6 @@
 """Question answering service for transcript-based queries using Claude Sonnet 4."""
 
 import os
-from typing import Optional
 
 from loguru import logger
 
@@ -18,7 +17,7 @@ class QuestionAnsweringService:
 
     async def answer_question_about_transcript(
         self, transcript_content: str, question: str
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Answer a question about a transcript using Claude Sonnet 4.
 
@@ -64,7 +63,7 @@ class QuestionAnsweringService:
             logger.error(f"Error answering question: {e}", exc_info=True)
             return None
 
-    async def read_transcript_file(self, file_path: str) -> Optional[str]:
+    async def read_transcript_file(self, file_path: str) -> str | None:
         """
         Read transcript content from a file.
 
@@ -79,7 +78,7 @@ class QuestionAnsweringService:
                 logger.error(f"Transcript file not found: {file_path}")
                 return None
 
-            with open(file_path, "r", encoding="utf-8") as file:
+            with open(file_path, encoding="utf-8") as file:
                 content = file.read().strip()
 
             if not content:

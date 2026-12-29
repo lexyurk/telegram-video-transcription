@@ -6,7 +6,7 @@ import tempfile
 from datetime import datetime
 
 from loguru import logger
-from telegram import Document, Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -15,25 +15,25 @@ from telegram.ext import (
     filters,
 )
 
-from telegram_bot.config import get_settings
-from telegram_bot.services import (
-    FileService,
-    TranscriptionService,
-    SummarizationService,
-    SpeakerIdentificationService,
-    DiagramService,
-    QuestionAnsweringService,
-    MediaInfoService,
-    RAGStorageService,
-)
-from telegram_bot.mtproto_downloader import MTProtoDownloader
 from analytics import analytics, tg_distinct_id
+from telegram_bot.config import get_settings
+from telegram_bot.mtproto_downloader import MTProtoDownloader
+from telegram_bot.services import (
+    DiagramService,
+    FileService,
+    MediaInfoService,
+    QuestionAnsweringService,
+    RAGStorageService,
+    SpeakerIdentificationService,
+    SummarizationService,
+    TranscriptionService,
+)
 from zoom_backend.db import (
+    get_bridge_chat_id,
     get_conn,
-    upsert_user,
     get_connection_by_telegram_user_id,
     set_bridge_chat_id,
-    get_bridge_chat_id,
+    upsert_user,
 )
 
 
@@ -149,7 +149,6 @@ Just send me any video or audio file and I'll transcribe it for you!
                 "Zoom backend not configured. Ask admin to set BACKEND_BASE_URL.",
             )
             return
-        import urllib.parse
 
         url = (
             f"{base.rstrip('/')}/zoom/connect?telegram_chat_id={update.effective_chat.id}"
@@ -615,7 +614,7 @@ Just send me a file and I'll handle everything automatically!
             await transcript_file.download_to_drive(temp_file_path)
 
             # Read the transcript content
-            with open(temp_file_path, "r", encoding="utf-8") as f:
+            with open(temp_file_path, encoding="utf-8") as f:
                 transcript_content = f.read()
 
             if not transcript_content.strip():
@@ -823,7 +822,7 @@ Just send me a file and I'll handle everything automatically!
                 return
 
             # Prepare the answer message
-            answer_message = f"🤖 **Answer about transcript:**\n\n"
+            answer_message = "🤖 **Answer about transcript:**\n\n"
             answer_message += f"❓ **Question:** {question}\n\n"
             answer_message += f"💡 **Answer:**\n{answer}"
 
@@ -1019,9 +1018,9 @@ Just send me a file and I'll handle everything automatically!
         if file_size is None or file_size == 0:
             logger.warning(f"File size is None or 0 for file: {file_name}")
             await update.message.reply_text(
-                f"⚠️ **Cannot determine file size**\n\n"
-                f"Unable to get file size information. This might be a temporary issue.\n"
-                f"Please try uploading the file again.",
+                "⚠️ **Cannot determine file size**\n\n"
+                "Unable to get file size information. This might be a temporary issue.\n"
+                "Please try uploading the file again.",
                 parse_mode="Markdown",
             )
             try:

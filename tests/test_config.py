@@ -102,7 +102,7 @@ def test_ai_model_creation_gemini_priority():
         },
         clear=True,
     ):
-        from telegram_bot.services.ai_model import create_ai_model, GeminiModel
+        from telegram_bot.services.ai_model import GeminiModel, create_ai_model
 
         ai_model = create_ai_model()
         assert isinstance(ai_model, GeminiModel)
@@ -121,7 +121,7 @@ def test_ai_model_creation_claude_fallback():
         },
         clear=True,
     ):
-        from telegram_bot.services.ai_model import create_ai_model, ClaudeModel
+        from telegram_bot.services.ai_model import ClaudeModel, create_ai_model
 
         ai_model = create_ai_model()
         assert isinstance(ai_model, ClaudeModel)

@@ -1,6 +1,7 @@
 """Summarization service for handling AI summarization."""
 
 import re
+
 from loguru import logger
 
 from telegram_bot.services.ai_model import AIModel, create_ai_model

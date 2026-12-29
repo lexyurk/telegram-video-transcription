@@ -153,7 +153,7 @@ class TranscriptionService:
             )
             return formatted_transcript
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.error(f"Transcription timed out after {actual_timeout} seconds")
             return None
         except Exception as e:

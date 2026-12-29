@@ -1,43 +1,42 @@
-import base64
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
-import os
+import re
 import time
 import urllib.parse
-import re
-from typing import Any, Dict, Optional, List
+from datetime import UTC
+from typing import Any
 
 import httpx
 import jwt
-from fastapi import FastAPI, HTTPException, Request, BackgroundTasks
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from loguru import logger
 
+from analytics import analytics, tg_distinct_id, zoom_distinct_id
 from telegram_bot.config import get_settings
-from analytics import analytics, zoom_distinct_id, tg_distinct_id
-from telegram_bot.services.transcription_service import TranscriptionService
-from telegram_bot.services.summarization_service import SummarizationService
+from telegram_bot.services.file_service import FileService
 from telegram_bot.services.speaker_identification_service import (
     SpeakerIdentificationService,
 )
-from telegram_bot.services.file_service import FileService
+from telegram_bot.services.summarization_service import SummarizationService
+from telegram_bot.services.transcription_service import TranscriptionService
 from zoom_backend.db import (
-    ensure_db,
-    get_conn,
-    upsert_user,
-    save_connection,
-    get_chat_id_for_zoom_user,
-    get_telegram_user_id_for_zoom_user,
-    get_connection_by_zoom_user_id,
     delete_connection,
-    upsert_meeting,
-    insert_recording_if_new,
-    update_tokens_by_zoom_user_id,
+    ensure_db,
     get_bridge_chat_id,
+    get_chat_id_for_zoom_user,
+    get_conn,
+    get_connection_by_zoom_user_id,
+    get_telegram_user_id_for_zoom_user,
+    insert_recording_if_new,
+    save_connection,
+    update_tokens_by_zoom_user_id,
+    upsert_meeting,
+    upsert_user,
 )
-
 
 app = FastAPI(title="Zoom Integration Backend")
 
@@ -143,7 +142,7 @@ async def zoom_callback(code: str, state: str) -> PlainTextResponse:
 
 
 def verify_signature(
-    headers: Dict[str, str], raw_body: bytes, secret: str, tolerance_seconds: int = 300
+    headers: dict[str, str], raw_body: bytes, secret: str, tolerance_seconds: int = 300
 ) -> bool:
     ts = headers.get("x-zm-request-timestamp")
     sig = headers.get("x-zm-signature")  # format: v0=hex
@@ -273,10 +272,10 @@ async def process_recording(
     meeting_uuid: str,
     zoom_user_id: str,
     chat_id: int,
-    recording_files_from_event: Optional[list] = None,
-    topic: Optional[str] = None,
-    start_time: Optional[str] = None,
-    telegram_user_id: Optional[int] = None,
+    recording_files_from_event: list | None = None,
+    topic: str | None = None,
+    start_time: str | None = None,
+    telegram_user_id: int | None = None,
 ) -> None:
     settings = get_settings()
     # get fresh tokens (no refresh implemented yet)
@@ -309,7 +308,7 @@ async def process_recording(
 
     async def fetch_recording_files(
         access_token: str, meeting_uuid: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         uid = _double_encode_uuid(meeting_uuid)
         url = f"https://api.zoom.us/v2/meetings/{uid}/recordings"
         params = {"include_fields": "download_access_token", "ttl": "60"}
@@ -370,7 +369,8 @@ async def process_recording(
         return uniq
 
     async def download_audio(download_url: str, token: str) -> str:
-        import tempfile, pathlib
+        import pathlib
+        import tempfile
 
         async with httpx.AsyncClient(timeout=None, follow_redirects=False) as c:
             # Try both header and query param strategies, handle up to 5 redirects
@@ -418,7 +418,7 @@ async def process_recording(
                 detail="Failed to download recording after redirects and auth strategies",
             )
 
-    def _pick_transcript_file(recording_files: list) -> Optional[Dict[str, Any]]:
+    def _pick_transcript_file(recording_files: list) -> dict[str, Any] | None:
         """
         Pick the best available transcript/CC file from Zoom recording files.
         Preference order: TRANSCRIPT -> CC -> VTT extension -> TIMELINE (last resort).
@@ -427,7 +427,7 @@ async def process_recording(
             return None
 
         # Normalize keys
-        def file_type(f: Dict[str, Any]) -> str:
+        def file_type(f: dict[str, Any]) -> str:
             return (f.get("file_type") or f.get("recording_type") or "").upper()
 
         # Priority picks
@@ -446,7 +446,7 @@ async def process_recording(
                 return f
         return None
 
-    async def _download_text(download_url: str, token: str) -> Optional[str]:
+    async def _download_text(download_url: str, token: str) -> str | None:
         """Download a small text-like resource (e.g., VTT/TRANSCRIPT) using Zoom access token."""
         try:
             async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as c:
@@ -466,7 +466,7 @@ async def process_recording(
             pass
         return None
 
-    def _parse_vtt_time(ts: str) -> Optional[float]:
+    def _parse_vtt_time(ts: str) -> float | None:
         try:
             # Support HH:MM:SS.mmm or MM:SS.mmm
             parts = ts.split(":")
@@ -482,13 +482,13 @@ async def process_recording(
         except Exception:
             return None
 
-    def _parse_vtt(vtt_text: str) -> List[Dict[str, Any]]:
+    def _parse_vtt(vtt_text: str) -> list[dict[str, Any]]:
         """
         Minimal VTT parser that extracts cues with start/end and text.
         Attempts to extract a speaker name if cue text begins with "Name:".
         Returns list of {start: float, end: float, text: str, name: Optional[str]}
         """
-        segments: List[Dict[str, Any]] = []
+        segments: list[dict[str, Any]] = []
         if not vtt_text:
             return segments
         lines = vtt_text.splitlines()
@@ -519,14 +519,14 @@ async def process_recording(
                 continue
             start = _parse_vtt_time(m.group(1))
             end = _parse_vtt_time(m.group(2))
-            text_lines: List[str] = []
+            text_lines: list[str] = []
             while i < len(lines) and lines[i].strip():
                 text_lines.append(lines[i].rstrip())
                 i += 1
             # Skip the blank line after cue
             while i < len(lines) and not lines[i].strip():
                 i += 1
-            name: Optional[str] = None
+            name: str | None = None
             text = " ".join(t.strip() for t in text_lines if t.strip()).strip()
             # Zoom often prefixes speaker with ">> Name:" - strip leading chevrons
             if text.startswith(">"):
@@ -554,10 +554,10 @@ async def process_recording(
         return max(0.0, min(a_end, b_end) - max(a_start, b_start))
 
     def _align_names_by_overlap(
-        diar_segments: List[Dict[str, Any]],
-        vtt_segments: List[Dict[str, Any]],
+        diar_segments: list[dict[str, Any]],
+        vtt_segments: list[dict[str, Any]],
         offset_seconds: float = 0.0,
-    ) -> Dict[str, str]:
+    ) -> dict[str, str]:
         """
         For each diarized segment (with 'speaker', 'start', 'end'), find overlapping VTT cues that have a 'name'.
         Accumulate overlap durations per (speaker_id -> name) and pick the name with the most overlap.
@@ -566,7 +566,7 @@ async def process_recording(
         if not diar_segments or not vtt_segments:
             return {}
         # Build name overlap per speaker
-        per_speaker: Dict[int, Dict[str, float]] = {}
+        per_speaker: dict[int, dict[str, float]] = {}
         for seg in diar_segments:
             s_id = int(seg.get("speaker", 0))
             s_start = float(seg.get("start", 0.0)) + offset_seconds
@@ -586,7 +586,7 @@ async def process_recording(
                 if ov > 0:
                     name_to_dur[name] = name_to_dur.get(name, 0.0) + ov
         # Pick best name per speaker
-        mapping: Dict[str, str] = {}
+        mapping: dict[str, str] = {}
         for s_id, name_durs in per_speaker.items():
             if not name_durs:
                 continue
@@ -595,25 +595,25 @@ async def process_recording(
         return mapping
 
     def _align_with_offset_search(
-        diar_segments: List[Dict[str, Any]],
-        vtt_segments: List[Dict[str, Any]],
-        center_offset_seconds: Optional[float] = None,
-    ) -> Dict[str, str]:
+        diar_segments: list[dict[str, Any]],
+        vtt_segments: list[dict[str, Any]],
+        center_offset_seconds: float | None = None,
+    ) -> dict[str, str]:
         """
         Try multiple offsets to account for differences between Zoom transcript time origin and audio-only file.
         Searches offsets in [-30s, +30s] with 0.5s step and picks mapping with maximum total overlap.
         """
         if not diar_segments or not vtt_segments:
             return {}
-        best_mapping: Dict[str, str] = {}
+        best_mapping: dict[str, str] = {}
         best_score = 0.0
 
         # Coarse-to-fine: 1s step first, then refine +/- 0.5s around best
-        def score_mapping(mp: Dict[str, str]) -> float:
+        def score_mapping(mp: dict[str, str]) -> float:
             # Sum durations of selected name per speaker
             total = 0.0
             # Build quick lookup of durations per speaker-name
-            per_speaker: Dict[int, Dict[str, float]] = {}
+            per_speaker: dict[int, dict[str, float]] = {}
             for seg in diar_segments:
                 per_speaker.setdefault(int(seg.get("speaker", 0)), {})
             # Recompute per_speaker durations at offset 0 and reuse _align_names_by_overlap logic would duplicate work
@@ -661,8 +661,8 @@ async def process_recording(
         return best_mapping
 
     async def _find_any_vtt_text(
-        files: List[Dict[str, Any]], token: str
-    ) -> Optional[str]:
+        files: list[dict[str, Any]], token: str
+    ) -> str | None:
         """
         Last-resort scan through non-media recording files to find any VTT-like text.
         Avoids fetching large media by filtering likely text types.
@@ -682,7 +682,7 @@ async def process_recording(
                 return txt
         return None
 
-    data: Dict[str, Any] = {}
+    data: dict[str, Any] = {}
     files: list = []
     # Try up to 2 attempts; fallback to webhook payload if API errors
     for attempt in range(2):
@@ -759,7 +759,7 @@ async def process_recording(
             except Exception:
                 pass
             # Try Zoom cloud transcript alignment first (retry briefly if transcript not ready yet)
-            aligned_mapping: Dict[str, str] = {}
+            aligned_mapping: dict[str, str] = {}
             try:
                 logger.info(
                     "Attempting Zoom transcript alignment for meeting {}",
@@ -780,7 +780,7 @@ async def process_recording(
                             logger.info("Parsed {} VTT cues", len(vtt_segments))
                             if vtt_segments:
                                 # Try direct alignment and with offset search; center search around offset hint if available
-                                offset_hint: Optional[float] = None
+                                offset_hint: float | None = None
                                 try:
                                     # Prefer difference between audio recording start and meeting start
                                     meeting_start_iso = (
@@ -790,15 +790,15 @@ async def process_recording(
                                         "recording_start"
                                     ) or ""
                                     if meeting_start_iso and audio_start_iso:
-                                        from datetime import datetime, timezone
+                                        from datetime import datetime
 
-                                        def _parse_iso(s: str) -> Optional[float]:
+                                        def _parse_iso(s: str) -> float | None:
                                             try:
                                                 dt = datetime.fromisoformat(
                                                     s.replace("Z", "+00:00")
                                                 )
                                                 return dt.replace(
-                                                    tzinfo=dt.tzinfo or timezone.utc
+                                                    tzinfo=dt.tzinfo or UTC
                                                 ).timestamp()
                                             except Exception:
                                                 return None
@@ -983,10 +983,10 @@ async def forward_to_bridge(
     zoom_user_id: str,
     topic: str,
     transcript_with_date: str,
-    summary: Optional[str],
-    recording_date: Optional[str],
+    summary: str | None,
+    recording_date: str | None,
     meeting_uuid: str,
-    participants: List[str],
+    participants: list[str],
 ) -> None:
     """Forward transcript + summary to bridge chat if configured for this zoom user."""
     try:
@@ -1101,10 +1101,10 @@ async def send_message(chat_id: int, text: str) -> None:
                 raise
 
 
-def _split_message(message: str, max_length: int = 4000) -> List[str]:
+def _split_message(message: str, max_length: int = 4000) -> list[str]:
     if len(message) <= max_length:
         return [message]
-    chunks: List[str] = []
+    chunks: list[str] = []
     current_chunk = ""
     for line in message.split("\n"):
         if len(current_chunk) + len(line) + 1 <= max_length:
@@ -1138,7 +1138,7 @@ async def zoom_deauth(request: Request) -> JSONResponse:
 
 
 @app.get("/status")
-async def status() -> Dict[str, Any]:
+async def status() -> dict[str, Any]:
     return {"ok": True}
 
 

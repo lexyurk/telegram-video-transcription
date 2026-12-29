@@ -4,13 +4,11 @@ import asyncio
 import os
 import tempfile
 import time
-from typing import Optional
 from pathlib import Path
 
-import aiofiles
 from loguru import logger
 from telethon import TelegramClient
-from telethon.tl.types import Document, DocumentAttributeFilename
+from telethon.tl.types import DocumentAttributeFilename
 
 from telegram_bot.config import get_settings
 
@@ -25,7 +23,7 @@ class MTProtoDownloader:
     def __init__(self) -> None:
         """Initialize the MTProto downloader."""
         self.settings = get_settings()
-        self.client: Optional[TelegramClient] = None
+        self.client: TelegramClient | None = None
 
     async def initialize(self) -> None:
         """Initialize the Telethon client."""
@@ -115,7 +113,7 @@ class MTProtoDownloader:
 
     async def download_large_file(
         self, file_id: str, file_size: int, file_name: str, progress_callback=None
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Download a large file using MTProto.
 
@@ -181,7 +179,7 @@ class MTProtoDownloader:
 
     async def download_file_by_message(
         self, chat_id: int, message_id: int, progress_callback=None
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Download file from a specific message using MTProto.
 
@@ -251,7 +249,7 @@ class MTProtoDownloader:
                 os.remove(temp_file_path)
             return None
 
-    async def get_file_info(self, chat_id: int, message_id: int) -> Optional[dict]:
+    async def get_file_info(self, chat_id: int, message_id: int) -> dict | None:
         """
         Get file information from a message.
 

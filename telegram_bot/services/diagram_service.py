@@ -1,13 +1,12 @@
 """Diagram service for creating diagrams from transcripts using pure Python."""
 
 import re
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from telegram_bot.services.ai_model import AIModel, create_ai_model
 from telegram_bot.services.diagram_data_extractor import DiagramDataExtractor
-
 
 if TYPE_CHECKING:
     from telegram_bot.services.python_diagram_generator import PythonDiagramGenerator
@@ -21,7 +20,7 @@ class DiagramService:
         self.ai_model = ai_model or create_ai_model()
 
         # Plotting dependencies are only needed when a diagram is requested.
-        self._python_generator: "PythonDiagramGenerator | None" = None
+        self._python_generator: PythonDiagramGenerator | None = None
         self.data_extractor = DiagramDataExtractor(self.ai_model)
 
         logger.info("Diagram service initialized with Python-only generation")
@@ -42,8 +41,8 @@ class DiagramService:
         self._python_generator = generator
 
     async def _create_python_diagram(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> Optional[str]:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> str | None:
         """Create a diagram using Python-based generator."""
         try:
             # Clean transcript
@@ -166,8 +165,8 @@ class DiagramService:
         return " ".join(cleaned_lines)
 
     async def create_diagram_from_transcript(
-        self, transcript: str, custom_prompt: Optional[str] = None
-    ) -> Optional[str]:
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> str | None:
         """
         Create a diagram image from transcript using Python-only generation.
 

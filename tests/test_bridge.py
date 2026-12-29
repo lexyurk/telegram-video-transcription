@@ -9,14 +9,13 @@ import pytest
 
 from zoom_backend.db import (
     ensure_db,
+    get_bridge_chat_id,
     get_conn,
-    upsert_user,
+    get_connection_by_telegram_user_id,
     save_connection,
     set_bridge_chat_id,
-    get_bridge_chat_id,
-    get_connection_by_telegram_user_id,
+    upsert_user,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -357,7 +356,7 @@ class TestForwardToBridge:
         try:
             _seed_connection(path)
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
-                from zoom_backend.app import forward_to_bridge, send_message
+                from zoom_backend.app import forward_to_bridge
 
                 with patch(
                     "zoom_backend.app.send_message", new_callable=AsyncMock

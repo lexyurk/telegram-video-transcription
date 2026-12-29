@@ -580,3 +580,21 @@ def test_retry_without_start_times_does_not_send_the_audio_again(post_event, ser
         "sendDocument",
         "sendMessage",
     ]
+
+
+def test_part_published_during_processing_is_included(two_parts, post_event, servers):
+    async def publish(_):
+        RECORDING["recording_files"] = PARTS
+
+    servers.sleep.side_effect = publish
+    # The list is behind once more when processing starts again.
+    only_first = [file for file in PARTS if file.get("id") == "first"]
+    servers.early_recordings = [
+        {**RECORDING, "recording_files": files} for files in (only_first, PARTS, [])
+    ]
+    with patch.dict(RECORDING, recording_files=only_first):
+        post_event("recording.completed")
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    assert servers.methods.count("sendAudio") == 2

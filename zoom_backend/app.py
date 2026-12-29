@@ -570,6 +570,18 @@ async def process_recording(
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
+            if len(split_into_parts(_media_files(recording))) > len(parts):
+                logger.info("Zoom published another part of {}", meeting_uuid)
+                await process_recording(
+                    meeting_uuid,
+                    zoom_user_id,
+                    chat_id,
+                    recording["recording_files"],
+                    topic,
+                    start_time,
+                    telegram_user_id,
+                )
+                return
             transcript = "\n\n".join(
                 part.transcript for part in parts if part.transcript
             )

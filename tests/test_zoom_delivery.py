@@ -634,10 +634,64 @@ async def test_part_named_by_an_event_during_processing_is_included(
     assert servers.methods.count("sendAudio") == 2
 
 
-def test_failed_last_check_still_delivers(two_parts, post_event, servers):
+def test_unanswered_last_check_still_delivers(two_parts, post_event, servers):
     from zoom_backend import app as backend
 
-    answers = AsyncMock(side_effect=[RECORDING, httpx.ConnectTimeout("slow")])
-    with patch.object(backend, "fetch_recording", answers):
+    answers = [RECORDING]
+
+    async def fetch(*_):
+        if answers:
+            return answers.pop()
+        raise httpx.ConnectTimeout("slow")
+
+    with patch.object(backend, "fetch_recording", fetch):
         post_event("recording.completed")
     assert "Alice: Yes" in _document(servers)
+    assert servers.sleep.await_count == 5
+
+
+def test_last_check_survives_a_failed_request(two_parts, post_event, servers):
+    from zoom_backend import app as backend
+
+    first = [file for file in PARTS if "first" in file["download_url"]]
+    failed = httpx.ConnectTimeout("slow")
+    listed = [first, failed, PARTS, PARTS, PARTS]
+    answers = [
+        files if files is failed else {**RECORDING, "recording_files": files}
+        for files in listed
+    ]
+    with (
+        patch.dict(RECORDING, recording_files=first),
+        patch.object(backend, "fetch_recording", AsyncMock(side_effect=answers)),
+    ):
+        post_event("recording.completed")
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    assert servers.methods.count("sendAudio") == 2
+
+
+def test_known_part_is_not_dropped_when_zoom_stops_answering(
+    two_parts, post_event, servers
+):
+    from zoom_backend import app as backend
+
+    only_first = [file for file in PARTS if file.get("id") == "first"]
+    # The second answer comes while waiting for names, and adds a part.
+    answers = [{**RECORDING, "recording_files": f} for f in (only_first, PARTS)]
+
+    async def fetch(*_):
+        if answers:
+            return answers.pop(0)
+        raise httpx.ConnectTimeout("slow")
+
+    with (
+        patch.dict(RECORDING, recording_files=only_first),
+        patch.object(backend, "fetch_recording", fetch),
+    ):
+        post_event("recording.completed")
+    assert "sendDocument" not in servers.methods
+
+    post_event("recording.transcript_completed")
+    assert "Alice: Yes" in _document(servers)
+    assert servers.methods.count("sendAudio") == 2

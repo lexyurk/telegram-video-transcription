@@ -350,13 +350,43 @@ def test_unnamed_speakers_of_two_parts_are_not_mixed_up(two_parts, post_event, s
     assert servers.sleep.await_count == 5
 
 
-def test_participants_name_only_the_first_part(two_parts, post_event, servers):
+def test_participants_do_not_name_speakers_of_a_restarted_recording(
+    two_parts, post_event, servers
+):
     del servers.files["/rec/first.vtt"], servers.files["/rec/second.vtt"]
     servers.participants = [{"name": "Alice"}, {"name": "Bob"}, {"name": "Carol"}]
     post_event("recording.completed")
-    assert _document(servers) == (
-        "Alice: Morning\n\nBob: Hi\n\nSpeaker 2: Back again\n\nSpeaker 3: Yes"
-    )
+    assert _document(servers).startswith("Speaker 0: Morning\n\nSpeaker 1: Hi")
+
+
+def test_participants_name_speakers_of_one_part(two_parts, post_event, servers):
+    servers.participants = [{"name": "Alice"}, {"name": "Bob"}]
+    audio = _part("first", "10:00:00", "10:10:00")[:1]
+    with patch.dict(RECORDING, recording_files=audio):
+        post_event("recording.completed")
+    assert _document(servers) == "Alice: Morning\n\nBob: Hi"
+
+
+def test_download_token_outlives_a_slow_download(two_parts, post_event, servers):
+    now, reply = 0.0, servers.__class__.__call__
+
+    def zoom(self, request):
+        nonlocal now
+        path = request.url.path
+        if path.endswith("/recordings"):
+            expires = now + int(request.url.params.get("ttl", 0))
+            token = {"download_access_token": f"until {expires}"}
+            return httpx.Response(200, json={**RECORDING, **token})
+        if path in ("/rec/first", "/rec/second"):
+            token = request.headers.get("authorization", "").split()[-1]
+            if float(token or 0) < now:
+                return httpx.Response(401)
+            now += 300
+        return reply(self, request)
+
+    with patch.object(Servers, "__call__", zoom):
+        post_event("recording.completed")
+    assert "Alice: Yes" in _document(servers)
 
 
 @pytest.mark.parametrize("ready", ["first", "second"])
@@ -443,11 +473,19 @@ def test_retry_sends_only_the_audio_that_did_not_arrive(two_parts, post_event, s
     assert "could not be sent" not in servers.sent[-2][1]
 
 
-def test_part_published_during_processing_is_included(two_parts, post_event, servers):
+@pytest.mark.parametrize("refreshed", ["both", "second"])
+def test_part_published_during_processing_is_included(
+    two_parts, post_event, servers, refreshed
+):
     only_first = [file for file in PARTS if file.get("id") == "first"]
 
     async def publish(_):
-        RECORDING["recording_files"] = PARTS
+        # The refreshed list can also lack the part that is already known.
+        transcripts = [file for file in PARTS if "id" not in file]
+        second = [file for file in PARTS if file.get("id") == "second"]
+        RECORDING["recording_files"] = (
+            PARTS if refreshed == "both" else second + transcripts
+        )
 
     servers.sleep.side_effect = publish
     with patch.dict(RECORDING, recording_files=only_first):
@@ -456,16 +494,6 @@ def test_part_published_during_processing_is_included(two_parts, post_event, ser
         "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
     )
     assert servers.methods.count("sendAudio") == 2
-
-
-def test_participants_do_not_name_a_later_part_after_silence(
-    two_parts, post_event, servers
-):
-    two_parts["first"] = ("", [])
-    del servers.files["/rec/second.vtt"]
-    servers.participants = [{"name": "Alice"}, {"name": "Bob"}]
-    post_event("recording.completed")
-    assert _document(servers) == "Speaker 0: Back again\n\nSpeaker 1: Yes"
 
 
 def test_two_people_with_one_name_are_not_matched_across_parts(

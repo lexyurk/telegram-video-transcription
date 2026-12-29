@@ -20,7 +20,7 @@
 
 ## Recording processing worker
 - [x] Queue job on `recording.completed` with `(meeting_uuid, zoom_user_id, chat_id)` (FastAPI background task).
-- [x] Fetch recordings via `GET /v2/meetings/{double-encoded uuid}/recordings?include_fields=download_access_token&ttl=60`.
+- [x] Fetch recordings via `GET /v2/meetings/{double-encoded uuid}/recordings?include_fields=download_access_token&ttl=3600`.
 - [x] Prefer `recording_type == "audio_only"`; fallback otherwise.
 - [x] Download via `download_url` using `download_access_token` or OAuth bearer.
 - [ ] Idempotency: skip already-processed `(meeting_uuid, file_id)`.

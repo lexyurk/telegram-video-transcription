@@ -393,18 +393,17 @@ async def _apply_speaker_names(
     for part in spoken:
         if part.names:
             part.transcript = speakers.replace_speaker_labels(part.transcript, labels)
-    known = list(labels.values())
-    # The list is in the order people joined, which says nothing about who speaks
-    # first in a later part. Those speakers keep their numbers.
-    first = parts[0]
-    if not first.names:
-        participants = await fetch_participants(access_token, meeting_uuid)
-        if participants and first.transcript:
-            first.transcript = await speakers.process_transcript_with_speaker_names(
-                first.transcript, external_candidate_names=participants
-            )
-        known = participants + known
-    return list(dict.fromkeys(known))
+    if any(part.names for part in parts):
+        return list(dict.fromkeys(labels.values()))
+    participants = await fetch_participants(access_token, meeting_uuid)
+    # The list is in joining order. In a restarted recording that says too little
+    # about who speaks, so those speakers keep their numbers.
+    if participants and len(parts) == 1:
+        [part] = parts
+        part.transcript = await speakers.process_transcript_with_speaker_names(
+            part.transcript, external_candidate_names=participants
+        )
+    return participants
 
 
 def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:

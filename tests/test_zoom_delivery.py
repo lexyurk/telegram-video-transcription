@@ -113,6 +113,7 @@ def post_event(tmp_path, temp_dir, monkeypatch, servers):
 
     from zoom_backend import app as backend
 
+    monkeypatch.setattr(backend, "_known_files", {})
     client = TestClient(backend.app)
 
     def post(event: str) -> None:
@@ -613,3 +614,37 @@ def test_retry_in_another_format_does_not_send_the_audio_again(
         post_event("recording.transcript_completed")
     assert servers.methods.count("sendAudio") == 1
     assert _document(servers) == "Alice: Morning\n\nBob: Hi"
+
+
+def test_retry_remembers_the_failed_part(two_parts, post_event, servers):
+    from zoom_backend import app as backend
+
+    working, two_parts["second"] = two_parts["second"], (None, [])
+    post_event("recording.completed")
+    two_parts["second"] = working
+    # The second event names only transcripts, and the API lists one part for now.
+    transcripts = [file for file in PARTS if "id" not in file]
+    first = [file for file in PARTS if file.get("id") == "first"]
+    servers.early_recordings = [{**RECORDING, "recording_files": first}]
+    with patch.dict(RECORDING, recording_files=transcripts):
+        post_event("recording.transcript_completed")
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    assert backend._known_files == {}
+
+
+def test_retry_with_an_untimed_format_does_not_send_the_audio_again(
+    two_parts, post_event, servers
+):
+    audio, transcript = _part("first", "10:00:00", "10:10:00")
+    video = {**audio, "id": "video", "recording_type": "active_speaker"}
+    servers.failing = {"sendDocument"}
+    with patch.dict(RECORDING, recording_files=[video, transcript]):
+        post_event("recording.completed")
+        servers.failing = set()
+        audio = {**audio, "recording_start": "", "download_url": "https://zoom.us/m4a"}
+        RECORDING["recording_files"] = [video, audio, transcript]
+        post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 1
+    assert "Morning" in _document(servers)

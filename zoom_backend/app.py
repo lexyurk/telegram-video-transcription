@@ -78,6 +78,9 @@ TRANSCRIPT_ATTEMPTS = 6
 # One lock per meeting being processed. Unused locks disappear on their own.
 _meeting_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
+# Files of meetings that are not delivered yet, so that a retry knows every part.
+_known_files: dict[str, list[dict[str, Any]]] = {}
+
 
 @app.on_event("startup")
 async def startup_event() -> None:
@@ -481,7 +484,9 @@ async def process_recording(
         access_token,
         meeting_uuid,
         {
-            "recording_files": recording_files_from_event or [],
+            "recording_files": merge_files(
+                _known_files.get(meeting_uuid, []), recording_files_from_event or []
+            ),
             "topic": topic or "",
             "start_time": start_time or "",
         },
@@ -494,6 +499,7 @@ async def process_recording(
     if not media:
         logger.error("No audio or video found for meeting {}", meeting_uuid)
         return
+    _known_files[meeting_uuid] = files
     parts = split_into_parts(media)
     topic, start_time = recording.get("topic", ""), recording.get("start_time", "")
 
@@ -586,6 +592,7 @@ async def process_recording(
             )
             with get_conn(get_settings().zoom_db_path) as conn:
                 mark_delivered(conn, meeting_uuid)
+            _known_files.pop(meeting_uuid, None)
 
             summary = await SummarizationService().create_summary_with_action_points(
                 transcript, recording_date=recording_date

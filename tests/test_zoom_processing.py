@@ -11,6 +11,7 @@ from zoom_backend import app as backend
 from zoom_backend.parts import (
     Part,
     find_part_transcript,
+    merge_files,
     parse_zoom_time,
     split_into_parts,
 )
@@ -221,9 +222,10 @@ UNTIMED = _file("untimed", "audio_only", None)
         ([A, _file("next", "gallery_view", "10:09:59", "10:12:00")], ["A", "next"]),
         ([UNTIMED, B, A], ["A", "B", "untimed"]),
         ([dict(A, status="processing"), VIDEO_A], ["video A"]),
-        # Without times, only audio files are known to be separate parts.
-        ([B, UNTIMED, VIDEO_A], ["B", "untimed"]),
-        ([_file("v1", "gallery_view", None), VIDEO_A], ["v1"]),
+        # A file without a start can be another format of any part with one.
+        ([B, UNTIMED, VIDEO_A], ["video A", "B"]),
+        ([_file("v1", "gallery_view", None), VIDEO_A], ["video A"]),
+        ([UNTIMED, VIDEO_A, VIDEO_B], ["video A", "video B"]),
     ],
 )
 def test_each_part_of_a_recording_is_used_once_in_order(media, expected):
@@ -251,3 +253,9 @@ def test_part_uses_only_names_spoken_during_it():
         ("first", -1),
         ("last", 599),
     ]
+
+
+def test_newer_file_details_win():
+    old = {**A, "status": "processing", "download_url": "https://zoom.us/old"}
+    new = {**A, "status": "completed", "download_url": "https://zoom.us/new"}
+    assert merge_files([old, B], [{**new, "recording_start": ""}]) == [new, B]

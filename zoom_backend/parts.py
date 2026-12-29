@@ -131,12 +131,19 @@ def _is_another_part(file: dict[str, Any], part: dict[str, Any]) -> bool:
 def split_into_parts(media: list[dict[str, Any]]) -> list[Part]:
     """Return one file per part in the order of recording.
 
-    Prefer files that Zoom has finished, then audio. Files without a start go last.
+    Prefer files that Zoom has finished, then those with a start, then audio.
+    Files without a start go last.
     """
     files: list[dict[str, Any]] = []
-    for file in sorted(
-        media, key=lambda f: (f.get("status") == "processing", not _is_audio(f))
-    ):
+    preferred = sorted(
+        media,
+        key=lambda f: (
+            f.get("status") == "processing",
+            recording_start(f) is None,
+            not _is_audio(f),
+        ),
+    )
+    for file in preferred:
         if all(_is_another_part(file, part) for part in files):
             files.append(file)
     files.sort(key=lambda f: recording_start(f) or datetime.max.replace(tzinfo=UTC))

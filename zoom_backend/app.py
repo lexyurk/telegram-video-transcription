@@ -578,13 +578,13 @@ async def process_recording(
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
-            listings = [recording]
-            try:
-                # Transcribing takes minutes. Look once more before this is final.
-                listings.append(await fetch_recording(access_token, meeting_uuid))
-            except (httpx.HTTPError, ValueError) as e:
-                logger.warning("Last check for new parts failed: {}", e)
-            for listing in listings:
+            # Transcribing takes minutes. Look once more before this is final.
+            latest = await _load_recording(
+                access_token,
+                meeting_uuid,
+                {"recording_files": [part.file for part in parts]},
+            )
+            for listing in (recording, latest or {}):
                 if len(split_into_parts(_media_files(listing))) > len(parts):
                     logger.info("Zoom published another part of {}", meeting_uuid)
                     await process_recording(

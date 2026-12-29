@@ -42,6 +42,10 @@ jobs:
       - run: uv lock --check
       - run: uv run --only-group dev ruff check .
       - run: uv run --only-group dev ruff format --check .
+      # Import from outside the checkout, so files missing from the wheel fail here.
+      - run: uv build --wheel --out-dir "$RUNNER_TEMP/wheel"
+      - run: uv run --isolated --no-project --python 3.11 --with "$RUNNER_TEMP"/wheel/*.whl python -c "import analytics, telegram_bot.bot, zoom_backend.app"
+        working-directory: ${{ runner.temp }}
 
   verify:
     runs-on: ubuntu-latest

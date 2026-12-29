@@ -66,7 +66,7 @@ python_functions = ["test_*"]
 addopts = "-v"
 
 [tool.hatch.build.targets.wheel]
-packages = ["telegram_bot", "zoom_backend"]
+packages = ["analytics.py", "telegram_bot", "zoom_backend"]
 
 [dependency-groups]
 dev = [

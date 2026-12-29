@@ -14,6 +14,12 @@ class DiagramDataExtractor:
         """Initialize the data extractor."""
         self.ai_model = ai_model
 
+    async def _generate_json(self, prompt: str) -> dict:
+        """Ask the model for JSON and parse it, with or without a Markdown fence."""
+        result = (await self.ai_model.generate_text(prompt)).strip()
+        result = result.removeprefix("```json").removeprefix("```").removesuffix("```")
+        return json.loads(result)
+
     async def analyze_transcript_for_diagram_type(self, transcript: str) -> str:
         """Analyze transcript and determine the best diagram type."""
         prompt = f"""Analyze the following technical discussion transcript and determine what type of diagram would best visualize the SYSTEMS and ARCHITECTURE discussed.
@@ -122,27 +128,11 @@ Technical Discussion Transcript:
 {transcript}"""
 
         try:
-            result = await self.ai_model.generate_text(base_prompt)
-
-            # Clean up result (remove markdown if present)
-            result = result.strip()
-            if result.startswith("```json"):
-                result = result[7:]
-            if result.startswith("```"):
-                result = result[3:]
-            if result.endswith("```"):
-                result = result[:-3]
-            result = result.strip()
-
-            data = json.loads(result)
+            data = await self._generate_json(base_prompt)
             nodes = data.get("nodes", [])
             edges = data.get("edges", [])
 
-            # Convert edge format
-            formatted_edges = []
-            for edge in edges:
-                if len(edge) >= 2:
-                    formatted_edges.append(tuple(edge))
+            formatted_edges = [tuple(edge) for edge in edges if len(edge) >= 2]
 
             logger.info(
                 f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
@@ -213,27 +203,13 @@ Technical Discussion Transcript:
 {transcript}"""
 
         try:
-            result = await self.ai_model.generate_text(base_prompt)
-
-            # Clean up result
-            result = result.strip()
-            if result.startswith("```json"):
-                result = result[7:]
-            if result.startswith("```"):
-                result = result[3:]
-            if result.endswith("```"):
-                result = result[:-3]
-            result = result.strip()
-
-            data = json.loads(result)
+            data = await self._generate_json(base_prompt)
             entities = data.get("entities", [])
             relationships = data.get("relationships", [])
 
-            # Convert relationship format
-            formatted_relationships = []
-            for rel in relationships:
-                if len(rel) >= 2:
-                    formatted_relationships.append(tuple(rel))
+            formatted_relationships = [
+                tuple(rel) for rel in relationships if len(rel) >= 2
+            ]
 
             logger.info(
                 f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
@@ -297,19 +273,7 @@ Meeting Transcript:
 {transcript}"""
 
         try:
-            result = await self.ai_model.generate_text(base_prompt)
-
-            # Clean up result
-            result = result.strip()
-            if result.startswith("```json"):
-                result = result[7:]
-            if result.startswith("```"):
-                result = result[3:]
-            if result.endswith("```"):
-                result = result[:-3]
-            result = result.strip()
-
-            data = json.loads(result)
+            data = await self._generate_json(base_prompt)
             events = data.get("events", [])
 
             logger.info(f"Extracted timeline: {len(events)} events")
@@ -406,19 +370,7 @@ Technical Discussion Transcript:
 {transcript}"""
 
         try:
-            result = await self.ai_model.generate_text(base_prompt)
-
-            # Clean up result
-            result = result.strip()
-            if result.startswith("```json"):
-                result = result[7:]
-            if result.startswith("```"):
-                result = result[3:]
-            if result.endswith("```"):
-                result = result[:-3]
-            result = result.strip()
-
-            data = json.loads(result)
+            data = await self._generate_json(base_prompt)
 
             logger.info(f"Extracted hierarchy: {len(data)} root nodes")
             return data
@@ -481,19 +433,7 @@ Technical Discussion Transcript:
 {transcript}"""
 
         try:
-            result = await self.ai_model.generate_text(base_prompt)
-
-            # Clean up result
-            result = result.strip()
-            if result.startswith("```json"):
-                result = result[7:]
-            if result.startswith("```"):
-                result = result[3:]
-            if result.endswith("```"):
-                result = result[:-3]
-            result = result.strip()
-
-            parsed_data = json.loads(result)
+            parsed_data = await self._generate_json(base_prompt)
             chart_data = parsed_data.get("data", {})
             chart_type = parsed_data.get("chart_type", "bar")
 

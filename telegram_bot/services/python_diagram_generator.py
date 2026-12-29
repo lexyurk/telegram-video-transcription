@@ -1,5 +1,6 @@
 """Python-based diagram generator for creating visual diagrams from transcripts."""
 
+import textwrap
 from datetime import datetime
 
 import matplotlib.pyplot as plt
@@ -13,6 +14,24 @@ plt.switch_backend("Agg")
 # Set style
 plt.style.use("seaborn-v0_8")
 sns.set_palette("husl")
+
+NODE_SIZES = {"database": 4500, "gateway": 4200, "external": 3800, "cache": 3500}
+
+ENTITY_KEYWORDS = {
+    "database": ("db", "database", "postgres", "mysql", "mongo"),
+    "service": ("service", "api", "endpoint"),
+    "cache": ("cache", "redis", "memcached"),
+    "queue": ("queue", "kafka", "rabbitmq", "sqs"),
+}
+
+
+def _entity_color(entity: str) -> str:
+    """Guess the color key of an entity from its name."""
+    name = entity.lower()
+    for color, keywords in ENTITY_KEYWORDS.items():
+        if any(keyword in name for keyword in keywords):
+            return color
+    return "primary"
 
 
 class PythonDiagramGenerator:
@@ -53,6 +72,28 @@ class PythonDiagramGenerator:
         self.figure_size = (19.2, 10.8)  # 1920x1080 at 100 DPI
         self.dpi = 100
 
+    def _new_figure(self):
+        fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
+        fig.patch.set_facecolor(self.colors["background"])
+        ax.set_facecolor(self.colors["background"])
+        return fig, ax
+
+    def _save(self, fig) -> str:
+        """Write the figure to a PNG file, close it, and return the path."""
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_path = f"/tmp/python_diagram_{timestamp}.png"
+        plt.tight_layout()
+        plt.savefig(
+            output_path,
+            facecolor=self.colors["background"],
+            edgecolor="none",
+            bbox_inches="tight",
+            dpi=self.dpi,
+            format="png",
+        )
+        plt.close(fig)
+        return output_path
+
     async def create_flowchart(
         self, nodes: list[dict], edges: list[tuple], title: str = "System Architecture"
     ) -> str | None:
@@ -73,10 +114,7 @@ class PythonDiagramGenerator:
             for edge in edges:
                 G.add_edge(edge[0], edge[1], label=edge[2] if len(edge) > 2 else "")
 
-            # Create figure
-            fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
-            fig.patch.set_facecolor(self.colors["background"])
-            ax.set_facecolor(self.colors["background"])
+            fig, ax = self._new_figure()
 
             # Use hierarchical layout for better system architecture visualization
             try:
@@ -87,28 +125,12 @@ class PythonDiagramGenerator:
                 pos = nx.spring_layout(G, k=5, iterations=150, seed=42)
 
             # Draw nodes with different colors and sizes based on type
-            node_colors = []
-            node_sizes = []
-            for _node_id, data in G.nodes(data=True):
-                node_type = data.get("node_type", "service")
-
-                # Set colors based on technical component type
-                if node_type in self.colors:
-                    node_colors.append(self.colors[node_type])
-                else:
-                    node_colors.append(self.colors["service"])  # Default
-
-                # Set sizes based on component type
-                if node_type == "database":
-                    node_sizes.append(4500)
-                elif node_type == "gateway":
-                    node_sizes.append(4200)
-                elif node_type == "external":
-                    node_sizes.append(3800)
-                elif node_type == "cache":
-                    node_sizes.append(3500)
-                else:
-                    node_sizes.append(4000)
+            node_types = [node_type for _, node_type in G.nodes(data="node_type")]
+            node_colors = [
+                self.colors.get(node_type, self.colors["service"])
+                for node_type in node_types
+            ]
+            node_sizes = [NODE_SIZES.get(node_type, 4000) for node_type in node_types]
 
             # Draw nodes
             nx.draw_networkx_nodes(
@@ -129,28 +151,12 @@ class PythonDiagramGenerator:
                 connectionstyle="arc3,rad=0.1",
             )
 
-            # Draw labels with better formatting
-            labels = {}
-            for node_id, data in G.nodes(data=True):
-                label = data["label"]
-                # Break long labels into multiple lines
-                if len(label) > 20:
-                    words = label.split()
-                    lines = []
-                    current_line = []
-                    for word in words:
-                        if len(" ".join(current_line + [word])) <= 20:
-                            current_line.append(word)
-                        else:
-                            if current_line:
-                                lines.append(" ".join(current_line))
-                                current_line = [word]
-                            else:
-                                lines.append(word)
-                    if current_line:
-                        lines.append(" ".join(current_line))
-                    label = "\n".join(lines)
-                labels[node_id] = label
+            labels = {
+                node_id: textwrap.fill(
+                    label, 20, break_long_words=False, break_on_hyphens=False
+                )
+                for node_id, label in G.nodes(data="label")
+            }
 
             nx.draw_networkx_labels(
                 G,
@@ -182,10 +188,6 @@ class PythonDiagramGenerator:
 
             # Add legend for node types
             legend_elements = []
-            unique_types = {
-                data.get("node_type", "service") for _, data in G.nodes(data=True)
-            }
-
             # Define better labels for technical components
             type_labels = {
                 "service": "Service/API",
@@ -197,7 +199,7 @@ class PythonDiagramGenerator:
                 "api": "API Endpoint",
             }
 
-            for node_type in sorted(unique_types):
+            for node_type in sorted(set(node_types)):
                 color = self.colors.get(node_type, self.colors["service"])
                 label = type_labels.get(node_type, node_type.capitalize())
                 legend_elements.append(
@@ -228,20 +230,7 @@ class PythonDiagramGenerator:
             )
             ax.axis("off")
 
-            # Save to file
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = f"/tmp/python_diagram_{timestamp}.png"
-
-            plt.tight_layout()
-            plt.savefig(
-                output_path,
-                facecolor=self.colors["background"],
-                edgecolor="none",
-                bbox_inches="tight",
-                dpi=self.dpi,
-                format="png",
-            )
-            plt.close(fig)
+            output_path = self._save(fig)
 
             logger.info(f"Successfully created flowchart: {output_path}")
             return output_path
@@ -278,10 +267,7 @@ class PythonDiagramGenerator:
                     if rel_type:
                         edge_labels[(rel[0], rel[1])] = rel_type
 
-            # Create figure
-            fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
-            fig.patch.set_facecolor(self.colors["background"])
-            ax.set_facecolor(self.colors["background"])
+            fig, ax = self._new_figure()
 
             # Generate layout
             if len(G.nodes()) <= 10:
@@ -294,27 +280,7 @@ class PythonDiagramGenerator:
             node_sizes = [2500 + centrality[node] * 3000 for node in G.nodes()]
 
             # Color nodes based on technical entity type
-            node_colors = []
-            for entity in entities:
-                entity_lower = entity.lower()
-                if any(
-                    db in entity_lower
-                    for db in ["db", "database", "postgres", "mysql", "mongo"]
-                ):
-                    node_colors.append(self.colors["database"])
-                elif any(svc in entity_lower for svc in ["service", "api", "endpoint"]):
-                    node_colors.append(self.colors["service"])
-                elif any(
-                    cache in entity_lower for cache in ["cache", "redis", "memcached"]
-                ):
-                    node_colors.append(self.colors["cache"])
-                elif any(
-                    queue in entity_lower
-                    for queue in ["queue", "kafka", "rabbitmq", "sqs"]
-                ):
-                    node_colors.append(self.colors["queue"])
-                else:
-                    node_colors.append(self.colors["primary"])
+            node_colors = [self.colors[_entity_color(entity)] for entity in entities]
 
             # Draw nodes
             nx.draw_networkx_nodes(
@@ -339,13 +305,10 @@ class PythonDiagramGenerator:
             )
 
             # Draw node labels
-            labels = {}
-            for entity in entities:
-                # Truncate long entity names
-                if len(entity) > 15:
-                    labels[entity] = entity[:12] + "..."
-                else:
-                    labels[entity] = entity
+            labels = {
+                entity: entity[:12] + "..." if len(entity) > 15 else entity
+                for entity in entities
+            }
 
             nx.draw_networkx_labels(
                 G,
@@ -379,20 +342,7 @@ class PythonDiagramGenerator:
             )
             ax.axis("off")
 
-            # Save to file
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = f"/tmp/python_diagram_{timestamp}.png"
-
-            plt.tight_layout()
-            plt.savefig(
-                output_path,
-                facecolor=self.colors["background"],
-                edgecolor="none",
-                bbox_inches="tight",
-                dpi=self.dpi,
-                format="png",
-            )
-            plt.close(fig)
+            output_path = self._save(fig)
 
             logger.info(f"Successfully created relationship diagram: {output_path}")
             return output_path
@@ -406,10 +356,7 @@ class PythonDiagramGenerator:
     ) -> str | None:
         """Create a timeline diagram for meeting events and milestones."""
         try:
-            # Create figure
-            fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
-            fig.patch.set_facecolor(self.colors["background"])
-            ax.set_facecolor(self.colors["background"])
+            fig, ax = self._new_figure()
 
             # Sort events by order if provided, otherwise use list order
             sorted_events = sorted(
@@ -521,20 +468,7 @@ class PythonDiagramGenerator:
             ax.set_ylim(-0.1, 1.1)
             ax.axis("off")
 
-            # Save to file
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = f"/tmp/python_diagram_{timestamp}.png"
-
-            plt.tight_layout()
-            plt.savefig(
-                output_path,
-                facecolor=self.colors["background"],
-                edgecolor="none",
-                bbox_inches="tight",
-                dpi=self.dpi,
-                format="png",
-            )
-            plt.close(fig)
+            output_path = self._save(fig)
 
             logger.info(f"Successfully created timeline diagram: {output_path}")
             return output_path
@@ -565,10 +499,7 @@ class PythonDiagramGenerator:
             G.add_node(root)
             add_hierarchy_to_graph(root, hierarchy[root], G)
 
-            # Create figure
-            fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
-            fig.patch.set_facecolor(self.colors["background"])
-            ax.set_facecolor(self.colors["background"])
+            fig, ax = self._new_figure()
 
             # Use hierarchical layout
             pos = (
@@ -633,20 +564,7 @@ class PythonDiagramGenerator:
             )
             ax.axis("off")
 
-            # Save to file
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = f"/tmp/python_diagram_{timestamp}.png"
-
-            plt.tight_layout()
-            plt.savefig(
-                output_path,
-                facecolor=self.colors["background"],
-                edgecolor="none",
-                bbox_inches="tight",
-                dpi=self.dpi,
-                format="png",
-            )
-            plt.close(fig)
+            output_path = self._save(fig)
 
             logger.info(f"Successfully created hierarchy diagram: {output_path}")
             return output_path
@@ -660,10 +578,7 @@ class PythonDiagramGenerator:
     ) -> str | None:
         """Create a simple chart (bar, pie, etc.) for meeting data."""
         try:
-            # Create figure
-            fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
-            fig.patch.set_facecolor(self.colors["background"])
-            ax.set_facecolor(self.colors["background"])
+            fig, ax = self._new_figure()
 
             labels = list(data.keys())
             values = list(data.values())
@@ -726,20 +641,7 @@ class PythonDiagramGenerator:
                 title, fontsize=18, fontweight="bold", color=self.colors["text"], pad=25
             )
 
-            # Save to file
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = f"/tmp/python_diagram_{timestamp}.png"
-
-            plt.tight_layout()
-            plt.savefig(
-                output_path,
-                facecolor=self.colors["background"],
-                edgecolor="none",
-                bbox_inches="tight",
-                dpi=self.dpi,
-                format="png",
-            )
-            plt.close(fig)
+            output_path = self._save(fig)
 
             logger.info(f"Successfully created {chart_type} chart: {output_path}")
             return output_path

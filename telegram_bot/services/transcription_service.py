@@ -97,7 +97,10 @@ class TranscriptionService:
             transcript = _format_transcript(
                 alternative, get_settings().enable_diarization
             )
-            return transcript, _extract_segments(alternative)
+            segments = _extract_segments(alternative)
+            if segments and not transcript:
+                raise ValueError("Deepgram returned speech without a transcript")
+            return transcript, segments
         except Exception:
             logger.exception("Transcription failed")
             return None, []

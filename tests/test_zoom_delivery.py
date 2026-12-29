@@ -49,6 +49,7 @@ class Servers:
         self.api_down = False
         self.files = {"/rec/names.vtt": VTT}
         self.participants = []
+        self.early_recordings = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.telegram.org":
@@ -63,6 +64,8 @@ class Servers:
             return httpx.Response(self.audio_status, content=b"audio")
         if request.url.path in self.files:
             return httpx.Response(200, text=self.files[request.url.path])
+        if request.url.path.endswith("/recordings") and self.early_recordings:
+            return httpx.Response(200, json=self.early_recordings.pop(0))
         if request.url.path.endswith("/recordings"):
             return httpx.Response(200, json=RECORDING)
         if request.url.path.endswith("/participants"):
@@ -256,7 +259,7 @@ def _part(name, start, end):
     times = {"recording_start": f"{DAY}{start}Z", "recording_end": f"{DAY}{end}Z"}
     url = f"https://zoom.us/rec/{name}"
     return [
-        {"recording_type": "audio_only", "download_url": url, **times},
+        {"id": name, "recording_type": "audio_only", "download_url": url, **times},
         {"file_type": "TRANSCRIPT", "download_url": f"{url}.vtt", **times},
     ]
 
@@ -379,6 +382,8 @@ def test_failed_part_sends_no_transcript_until_a_retry(two_parts, post_event, se
     two_parts["second"] = working
     post_event("recording.transcript_completed")
     assert "Alice: Yes" in _document(servers)
+    # The audio of both parts arrived the first time.
+    assert servers.methods.count("sendAudio") == 2
 
 
 def test_failed_part_download_sends_nothing(two_parts, post_event, servers):
@@ -424,3 +429,46 @@ def test_unsent_audio_parts_are_named(two_parts, post_event, servers):
     servers.failing = {"sendAudio"}
     post_event("recording.completed")
     assert "audio file (part 1, 2) could not be sent" in servers.sent[0][1]
+
+
+def test_retry_sends_only_the_audio_that_did_not_arrive(two_parts, post_event, servers):
+    working, two_parts["second"] = two_parts["second"], (None, [])
+    servers.failing = {"sendAudio"}
+    post_event("recording.completed")
+    servers.failing = set()
+    post_event("recording.transcript_completed")
+    two_parts["second"] = working
+    post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 2
+    assert "could not be sent" not in servers.sent[-2][1]
+
+
+def test_part_published_during_processing_is_included(two_parts, post_event, servers):
+    only_first = [file for file in PARTS if file.get("id") == "first"]
+    servers.early_recordings = [{**RECORDING, "recording_files": only_first}]
+    post_event("recording.completed")
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    assert servers.methods.count("sendAudio") == 2
+
+
+def test_participants_do_not_name_a_later_part_after_silence(
+    two_parts, post_event, servers
+):
+    two_parts["first"] = ("", [])
+    del servers.files["/rec/second.vtt"]
+    servers.participants = [{"name": "Alice"}, {"name": "Bob"}]
+    post_event("recording.completed")
+    assert _document(servers) == "Speaker 0: Back again\n\nSpeaker 1: Yes"
+
+
+def test_two_people_with_one_name_are_not_matched_across_parts(
+    two_parts, post_event, servers
+):
+    servers.files["/rec/first.vtt"] = _vtt("Sam", "Sam")
+    servers.files["/rec/second.vtt"] = _vtt("Sam", "Alice")
+    post_event("recording.completed")
+    assert _document(servers) == (
+        "Sam (1): Morning\n\nSam (2): Hi\n\nSam (3): Back again\n\nAlice: Yes"
+    )

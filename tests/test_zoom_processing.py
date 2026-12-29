@@ -217,6 +217,10 @@ UNTIMED = _file("untimed", "audio_only", None)
         ([A, _file("next", "gallery_view", "10:10:00", "10:12:00")], ["A", "next"]),
         ([_file("next", "audio_only", "10:10:00"), VIDEO_A], ["video A", "next"]),
         ([A, dict(A, id="copy")], ["A"]),
+        # Parts that follow each other can overlap by a moment.
+        ([A, _file("next", "gallery_view", "10:09:59", "10:12:00")], ["A", "next"]),
+        ([UNTIMED, B, A], ["A", "B", "untimed"]),
+        ([dict(A, status="processing"), VIDEO_A], ["video A"]),
         # Without times, only audio files are known to be separate parts.
         ([B, UNTIMED, VIDEO_A], ["B", "untimed"]),
         ([_file("v1", "gallery_view", None), VIDEO_A], ["v1"]),
@@ -229,7 +233,7 @@ def test_each_part_of_a_recording_is_used_once_in_order(media, expected):
 def test_transcript_of_the_whole_meeting_names_the_right_part():
     whole = dict(_file("vtt", None, "10:00:00", "10:25:00"), file_type="TRANSCRIPT")
     assert find_part_transcript(Part(B), [whole]) == (whole, 900.0)
-    first = dict(whole, recording_end=A["recording_end"])
+    first = dict(whole, recording_end="2026-02-05T10:15:01Z")
     assert find_part_transcript(Part(B), [first]) == (None, 0.0)
 
 

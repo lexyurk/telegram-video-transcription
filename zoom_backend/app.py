@@ -32,7 +32,9 @@ from zoom_backend.db import (
     get_conn,
     get_connection_by_zoom_user_id,
     get_telegram_user_id_for_zoom_user,
+    is_audio_sent,
     is_delivered,
+    mark_audio_sent,
     mark_delivered,
     save_connection,
     update_tokens_by_zoom_user_id,
@@ -41,6 +43,7 @@ from zoom_backend.db import (
 from zoom_backend.parts import (
     Part,
     find_part_transcript,
+    label_names,
     parse_zoom_time,
     split_into_parts,
 )
@@ -380,28 +383,23 @@ async def _apply_speaker_names(
     access_token: str,
     meeting_uuid: str,
 ) -> list[str]:
-    """Label speakers from Zoom's transcripts, else from the participant list.
-
-    Names are applied to each part on its own, so that a person who speaks in two
-    parts is not taken for two people with the same name.
-    """
+    """Label speakers from Zoom's transcripts, else from the participant list."""
     speakers = SpeakerIdentificationService()
     spoken = [part for part in parts if part.transcript]
     await _names_from_zoom_transcripts(
         recording, spoken, len(parts) == 1, access_token, meeting_uuid
     )
-    known: list[str] = []
+    labels = label_names(spoken)
     for part in spoken:
         if part.names:
-            names = speakers.disambiguate_speaker_names(part.names)
-            part.transcript = speakers.replace_speaker_labels(part.transcript, names)
-            known.extend(names.values())
+            part.transcript = speakers.replace_speaker_labels(part.transcript, labels)
+    known = list(labels.values())
     # The list is in the order people joined, which says nothing about who speaks
     # first in a later part. Those speakers keep their numbers.
-    first = spoken[0]
+    first = parts[0]
     if not first.names:
         participants = await fetch_participants(access_token, meeting_uuid)
-        if participants:
+        if participants and first.transcript:
             first.transcript = await speakers.process_transcript_with_speaker_names(
                 first.transcript, external_candidate_names=participants
             )
@@ -515,6 +513,10 @@ async def process_recording(
             )
             unsent = []
             for number, part in enumerate(parts, 1):
+                file_id = part.file.get("id")
+                with get_conn(get_settings().zoom_db_path) as conn:
+                    if file_id and is_audio_sent(conn, meeting_uuid, file_id):
+                        continue
                 position = f"\nPart {number} of {len(parts)}" if len(parts) > 1 else ""
                 try:
                     await send_telegram_audio(chat_id, part.path, caption + position)
@@ -522,6 +524,10 @@ async def process_recording(
                     # Bots cannot upload files over 50 MB. The transcript matters more.
                     logger.warning("Failed to send Zoom audio: {}", e)
                     unsent.append(str(number))
+                    continue
+                if file_id:
+                    with get_conn(get_settings().zoom_db_path) as conn:
+                        mark_audio_sent(conn, meeting_uuid, file_id)
             audio_note = ""
             if unsent:
                 which = f" (part {', '.join(unsent)})" if len(parts) > 1 else ""
@@ -543,6 +549,18 @@ async def process_recording(
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
+            if len(split_into_parts(_media_files(recording))) > len(parts):
+                logger.info("Zoom published another part of {}", meeting_uuid)
+                await process_recording(
+                    meeting_uuid,
+                    zoom_user_id,
+                    chat_id,
+                    recording["recording_files"],
+                    topic,
+                    start_time,
+                    telegram_user_id,
+                )
+                return
             transcript = "\n\n".join(
                 part.transcript for part in parts if part.transcript
             )

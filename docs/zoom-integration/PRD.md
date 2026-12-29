@@ -56,6 +56,7 @@ sequenceDiagram
   - Trigger on `recording.completed` (optional `recording.transcript_completed`).
   - Call Get Meeting Recordings; double-encode UUID; request `include_fields=download_access_token&ttl=60`.
   - Prefer `recording_type == "audio_only"`; fallback to best available.
+  - A recording that was stopped and restarted has one set of files per part. Use one file of each part, and send one transcript in the order of recording.
   - Download via `download_url` using OAuth token or short-lived `download_access_token`.
   - Idempotency: de-duplicate by `(zoom_meeting_uuid, file_id)`.
 - **Telegram delivery**: Use `sendAudio` (≤2 GB). Caption includes topic, start time, and summary link/text.

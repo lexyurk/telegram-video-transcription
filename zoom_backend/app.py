@@ -6,7 +6,6 @@ import re
 import sys
 import time
 import urllib.parse
-from datetime import UTC, datetime
 from typing import Any
 from weakref import WeakValueDictionary
 
@@ -38,6 +37,12 @@ from zoom_backend.db import (
     save_connection,
     update_tokens_by_zoom_user_id,
     upsert_user,
+)
+from zoom_backend.parts import (
+    Part,
+    find_part_transcript,
+    parse_zoom_time,
+    split_into_parts,
 )
 from zoom_backend.telegram_sender import (
     send_long_message,
@@ -292,19 +297,11 @@ async def _get_access_token(zoom_user_id: str) -> str | None:
     return access_token
 
 
-def _parse_zoom_time(value: str | None) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
-    except (ValueError, TypeError, AttributeError):
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
-
 def _offset_hint(
     meeting_start: str | None, audio_start: str | None, cues: list[dict[str, Any]]
 ) -> float | None:
     """Estimate how many seconds after the VTT's zero the audio starts."""
-    meeting, audio = _parse_zoom_time(meeting_start), _parse_zoom_time(audio_start)
+    meeting, audio = parse_zoom_time(meeting_start), parse_zoom_time(audio_start)
     if meeting and audio:
         return (audio - meeting).total_seconds()
     first_cue = min(cue["start"] for cue in cues)
@@ -321,32 +318,51 @@ def _merge(recording: dict[str, Any], newer: dict[str, Any]) -> None:
     )
 
 
-async def _names_from_zoom_transcript(
+async def _match_names(
+    recording: dict[str, Any], part: Part, alone: bool, access_token: str
+) -> dict[str, str] | None:
+    """Map a part's speakers to names, or return None without a Zoom transcript."""
+    files, offset = recording.get("recording_files", []), 0.0
+    if alone:
+        file = pick_transcript_file(files)
+    else:
+        file, offset = find_part_transcript(part, files)
+    token = recording.get("download_access_token") or access_token
+    text = await download_text(file.get("download_url", ""), token) if file else None
+    cues = parse_vtt(text) if text else []
+    if not cues:
+        return None
+    hint = None
+    if alone:
+        hint = _offset_hint(
+            recording.get("start_time"), part.file.get("recording_start"), cues
+        )
+    for cue in cues:
+        cue["start"] -= offset
+        cue["end"] -= offset
+    names = match_speaker_names(part.segments, cues, hint)
+    logger.info("Matched {} speakers to {} VTT cues", len(names), len(cues))
+    return names
+
+
+async def _names_from_zoom_transcripts(
     recording: dict[str, Any],
-    audio: dict[str, Any],
-    segments: list[dict[str, Any]],
+    parts: list[Part],
+    alone: bool,
     access_token: str,
     meeting_uuid: str,
-) -> dict[str, str]:
-    """Map speakers to names from Zoom's own transcript.
+) -> None:
+    """Set each part's speaker names from Zoom's own transcripts.
 
-    Zoom can publish the transcript after the audio, so wait up to ~50 s for it.
-    Newer metadata is merged into `recording`.
+    Zoom can publish a transcript after the audio, so wait up to ~50 s for all of
+    them together. Newer metadata is merged into `recording`.
     """
     for attempt in range(1, TRANSCRIPT_ATTEMPTS + 1):
-        token = recording.get("download_access_token") or access_token
-        file = pick_transcript_file(recording.get("recording_files", []))
-        text = (
-            await download_text(file.get("download_url", ""), token) if file else None
-        )
-        cues = parse_vtt(text) if text else []
-        if cues:
-            hint = _offset_hint(
-                recording.get("start_time"), audio.get("recording_start"), cues
-            )
-            names = match_speaker_names(segments, cues, hint)
-            logger.info("Matched {} speakers to {} VTT cues", len(names), len(cues))
-            return names
+        for part in parts:
+            if part.names is None:
+                part.names = await _match_names(recording, part, alone, access_token)
+        if all(part.names is not None for part in parts):
+            return
         if attempt < TRANSCRIPT_ATTEMPTS:
             logger.info(
                 "Zoom transcript not ready ({}/{})", attempt, TRANSCRIPT_ATTEMPTS
@@ -356,33 +372,41 @@ async def _names_from_zoom_transcript(
                 _merge(recording, await fetch_recording(access_token, meeting_uuid))
             except (httpx.HTTPError, ValueError) as e:
                 logger.warning("Re-fetch recording files failed: {}", e)
-    return {}
 
 
 async def _apply_speaker_names(
-    transcript: str,
     recording: dict[str, Any],
-    audio: dict[str, Any],
-    segments: list[dict[str, Any]],
+    parts: list[Part],
     access_token: str,
     meeting_uuid: str,
-) -> tuple[str, list[str]]:
-    """Label speakers from the Zoom transcript, else from the participant list."""
+) -> list[str]:
+    """Label speakers from Zoom's transcripts, else from the participant list.
+
+    Names are applied to each part on its own, so that a person who speaks in two
+    parts is not taken for two people with the same name.
+    """
     speakers = SpeakerIdentificationService()
-    matched = await _names_from_zoom_transcript(
-        recording, audio, segments, access_token, meeting_uuid
+    spoken = [part for part in parts if part.transcript]
+    await _names_from_zoom_transcripts(
+        recording, spoken, len(parts) == 1, access_token, meeting_uuid
     )
-    if matched:
-        matched = speakers.disambiguate_speaker_names(matched)
-        return speakers.replace_speaker_labels(transcript, matched), list(
-            matched.values()
-        )
-    participants = await fetch_participants(access_token, meeting_uuid)
-    if participants:
-        transcript = await speakers.process_transcript_with_speaker_names(
-            transcript, external_candidate_names=participants
-        )
-    return transcript, participants
+    known: list[str] = []
+    for part in spoken:
+        if part.names:
+            names = speakers.disambiguate_speaker_names(part.names)
+            part.transcript = speakers.replace_speaker_labels(part.transcript, names)
+            known.extend(names.values())
+    # The list is in the order people joined, which says nothing about who speaks
+    # first in a later part. Those speakers keep their numbers.
+    first = spoken[0]
+    if not first.names:
+        participants = await fetch_participants(access_token, meeting_uuid)
+        if participants:
+            first.transcript = await speakers.process_transcript_with_speaker_names(
+                first.transcript, external_candidate_names=participants
+            )
+        known = participants + known
+    return list(dict.fromkeys(known))
 
 
 def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:
@@ -391,6 +415,19 @@ def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:
         for file in recording.get("recording_files", [])
         if file.get("file_type") in ("M4A", "MP4", None)
     ]
+
+
+async def _transcribe(parts: list[Part]) -> bool:
+    """Transcribe all parts. Return False if one failed or nobody speaks in any."""
+    service, next_speaker = TranscriptionService(), 0
+    for part in parts:
+        text, part.segments = await service.transcribe_with_segments(part.path)
+        if text is None:
+            # Do not deliver a transcript with a hole. A later event tries again.
+            return False
+        part.transcript = text
+        next_speaker = part.renumber_speakers(next_speaker)
+    return any(part.transcript for part in parts)
 
 
 async def _load_recording(
@@ -460,53 +497,59 @@ async def process_recording(
     if not media:
         logger.error("No audio or video found for meeting {}", meeting_uuid)
         return
-    audio = next(
-        (f for f in media if f.get("recording_type") == "audio_only"), media[0]
-    )
+    parts = split_into_parts(media)
     topic, start_time = recording.get("topic", ""), recording.get("start_time", "")
 
     with temp_files() as paths:
         try:
-            path = await download_audio(
-                audio["download_url"],
-                recording.get("download_access_token") or access_token,
-            )
-            paths.append(path)
+            # Download everything first: without one part, nothing is sent.
+            for part in parts:
+                part.path = await download_audio(
+                    part.file["download_url"],
+                    recording.get("download_access_token") or access_token,
+                )
+                paths.append(part.path)
             track("zoom_recording_audio_downloaded", {"meeting_uuid": meeting_uuid})
             caption = (
                 f"✅ Zoom recording processed\nTopic: {topic}\nStart: {start_time}"
             )
+            unsent = []
+            for number, part in enumerate(parts, 1):
+                position = f"\nPart {number} of {len(parts)}" if len(parts) > 1 else ""
+                try:
+                    await send_telegram_audio(chat_id, part.path, caption + position)
+                except Exception as e:
+                    # Bots cannot upload files over 50 MB. The transcript matters more.
+                    logger.warning("Failed to send Zoom audio: {}", e)
+                    unsent.append(str(number))
             audio_note = ""
-            try:
-                await send_telegram_audio(chat_id, path, caption)
-            except Exception as e:
-                # Bots cannot upload files over 50 MB. The transcript matters more.
-                logger.warning("Failed to send Zoom audio: {}", e)
-                audio_note = "\n⚠️ The audio file could not be sent."
+            if unsent:
+                which = f" (part {', '.join(unsent)})" if len(parts) > 1 else ""
+                audio_note = f"\n⚠️ The audio file{which} could not be sent."
 
-            (
-                transcript,
-                segments,
-            ) = await TranscriptionService().transcribe_with_segments(path)
-            if not transcript:
+            if not await _transcribe(parts):
                 await send_message(
                     chat_id, "⚠️ Could not create transcript from Zoom recording."
                 )
                 track("zoom_transcription_failed")
                 return
-            track("zoom_recording_transcribed", {"chars": len(transcript)})
+            chars = sum(len(part.transcript) for part in parts)
+            track("zoom_recording_transcribed", {"chars": chars})
             participants: list[str] = []
             try:
-                transcript, participants = await _apply_speaker_names(
-                    transcript, recording, audio, segments, access_token, meeting_uuid
+                participants = await _apply_speaker_names(
+                    recording, parts, access_token, meeting_uuid
                 )
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
+            transcript = "\n\n".join(
+                part.transcript for part in parts if part.transcript
+            )
 
             # The metadata may have been completed while waiting for the names.
             topic = recording.get("topic", "")
-            started_at = _parse_zoom_time(recording.get("start_time"))
+            started_at = parse_zoom_time(recording.get("start_time"))
             recording_date = started_at and started_at.strftime("%B %d, %Y at %H:%M")
             dated_transcript = (
                 f"Recording Date: {recording_date}\n\n{transcript}"

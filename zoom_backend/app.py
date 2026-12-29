@@ -75,6 +75,9 @@ app = FastAPI(title="Zoom Integration Backend")
 # One attempt every 10 s while Zoom is still preparing files.
 ZOOM_ATTEMPTS = 6
 
+# Limit for all attempts to get a recording's files, with requests that hang.
+METADATA_SECONDS = 60
+
 # One lock per meeting being processed. Unused locks disappear on their own.
 _meeting_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
@@ -431,37 +434,42 @@ def _is_complete(
 ) -> bool:
     """Tell if Zoom lists finished media, and every part that the event named."""
     media = _media_files(recording)
-    listed = {recording_start(file) for file in recording["recording_files"]}
-    named = {recording_start(file) for file in files_from_event} - {None}
+    named = [file for file in files_from_event if recording_start(file)]
     return (
         bool(media)
         and not any(file.get("status") == "processing" for file in media)
-        and named <= listed
+        and all(any(is_same_recording(n, file) for file in media) for n in named)
     )
 
 
 async def _load_recording(
     access_token: str, meeting_uuid: str, event: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """Fetch the recording, waiting up to ~50 s until it is complete.
+    """Fetch the recording, waiting up to a minute until it is complete.
 
     Only the API lists every part. The event can name just one of them, so its
     files show what to wait for, and are never used instead.
     """
     recording = {**event, "recording_files": []}
     answered = False
-    for attempt in range(ZOOM_ATTEMPTS):
-        if attempt:
-            await asyncio.sleep(10)
-        try:
-            _merge(recording, await fetch_recording(access_token, meeting_uuid))
-        except (httpx.HTTPError, ValueError) as e:
-            body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
-            logger.error("Fetching recording failed: {} body={}", e, body)
-            continue
-        answered = True
-        if _is_complete(recording, event["recording_files"]):
-            break
+    try:
+        async with asyncio.timeout(METADATA_SECONDS):
+            for attempt in range(ZOOM_ATTEMPTS):
+                if attempt:
+                    await asyncio.sleep(10)
+                try:
+                    _merge(recording, await fetch_recording(access_token, meeting_uuid))
+                except (httpx.HTTPError, ValueError) as e:
+                    body = (
+                        e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
+                    )
+                    logger.error("Fetching recording failed: {} body={}", e, body)
+                    continue
+                answered = True
+                if _is_complete(recording, event["recording_files"]):
+                    break
+    except TimeoutError:
+        logger.error("Zoom did not list the complete recording in time")
     return recording if answered else None
 
 

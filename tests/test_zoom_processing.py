@@ -237,6 +237,7 @@ def test_part_uses_only_names_spoken_during_it():
         {"recording_files": [VTT_FILE]},
         {"recording_files": [A]},
         {"recording_files": [A, {**B, "status": "processing"}]},
+        {"recording_files": [A, {**B, **VTT_FILE, "recording_type": None}]},
     ],
 )
 @pytest.mark.asyncio
@@ -276,3 +277,25 @@ async def test_waits_for_media_when_the_event_names_no_files():
     ):
         recording = await backend._load_recording("access", "uuid", event)
     assert recording["recording_files"] == [A]
+
+
+@pytest.mark.parametrize("first", [None, {"recording_files": [A]}])
+@pytest.mark.asyncio
+async def test_hanging_zoom_api_ends_the_wait(monkeypatch, first):
+    monkeypatch.setattr(backend, "METADATA_SECONDS", 0.05)
+    answers = [first] if first else []
+
+    async def fetch(*_):
+        if answers:
+            return answers.pop()
+        await asyncio.Event().wait()
+
+    sleep = asyncio.sleep
+    event = {"recording_files": [A, B], "topic": "", "start_time": ""}
+    with (
+        patch.object(backend, "fetch_recording", fetch),
+        patch("asyncio.sleep", lambda _: sleep(0)),
+    ):
+        async with asyncio.timeout(5):
+            recording = await backend._load_recording("access", "uuid", event)
+    assert (recording and recording["recording_files"]) == (first and [A])

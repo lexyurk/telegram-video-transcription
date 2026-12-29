@@ -85,6 +85,11 @@ def _same_time(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return a_start == b_start or shared > min(a_end - a_start, b_end - b_start) / 2
 
 
+def is_same_recording(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Tell if two files are one file, or two formats of the same part."""
+    return bool(a.get("id") and a.get("id") == b.get("id")) or _same_time(a, b)
+
+
 def _is_audio(file: dict[str, Any]) -> bool:
     return file.get("recording_type") == "audio_only"
 

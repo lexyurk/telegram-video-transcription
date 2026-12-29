@@ -59,12 +59,12 @@ async def test_late_transcript_uses_first_download_token_and_newer_metadata():
 
 
 @pytest.mark.asyncio
-async def test_webhook_fills_missing_recording_metadata():
+async def test_webhook_fills_missing_recording_details():
     webhook = {"recording_files": [], "topic": "Planning", "start_time": "2026-02-05"}
-    fetched = {"recording_files": [VTT_FILE], "topic": "Planning"}
+    fetched = {"recording_files": [A], "start_time": ""}
     with patch.object(backend, "fetch_recording", AsyncMock(return_value=fetched)):
         recording = await backend._load_recording("access", "uuid", webhook)
-    assert recording == {**webhook, "recording_files": [VTT_FILE]}
+    assert recording == {**webhook, "recording_files": [A]}
 
 
 def test_names_keep_the_order_speakers_first_spoke():
@@ -115,15 +115,6 @@ async def test_telegram_failures_are_raised_and_logged_without_the_token(handler
 
 
 @pytest.mark.asyncio
-async def test_empty_file_list_from_zoom_replaces_the_webhook_files():
-    webhook = {"recording_files": [VTT_FILE], "topic": "", "start_time": ""}
-    fetched = {"recording_files": []}
-    with patch.object(backend, "fetch_recording", AsyncMock(return_value=fetched)):
-        recording = await backend._load_recording("access", "uuid", webhook)
-    assert recording["recording_files"] == []
-
-
-@pytest.mark.asyncio
 async def test_null_recording_metadata_is_an_error():
     with (
         _http(lambda request: httpx.Response(200, content=b"null")),
@@ -168,21 +159,6 @@ async def test_stalled_download_ends(monkeypatch):
         with pytest.raises(httpx.ReadTimeout):
             async with asyncio.timeout(5):
                 await download_audio(f"http://127.0.0.1:{port}/rec", "token")
-
-
-@pytest.mark.asyncio
-async def test_metadata_is_requested_again_when_the_event_has_no_media():
-    webhook = {"recording_files": [VTT_FILE], "topic": "", "start_time": ""}
-    audio = {"file_type": "M4A", "download_url": "https://zoom.us/rec"}
-    fetch = AsyncMock(
-        side_effect=[httpx.ConnectTimeout("slow"), {"recording_files": [audio]}]
-    )
-    with (
-        patch.object(backend, "fetch_recording", fetch),
-        patch("asyncio.sleep", AsyncMock()),
-    ):
-        recording = await backend._load_recording("access", "uuid", webhook)
-    assert recording["recording_files"] == [audio]
 
 
 def _file(name, kind, start, end=None):
@@ -251,3 +227,75 @@ def test_part_uses_only_names_spoken_during_it():
         ("first", -1),
         ("last", 599),
     ]
+
+
+@pytest.mark.parametrize(
+    "early",
+    [
+        httpx.ConnectTimeout("slow"),
+        {"recording_files": []},
+        {"recording_files": [VTT_FILE]},
+        {"recording_files": [A]},
+        {"recording_files": [A, {**B, "status": "processing"}]},
+        {"recording_files": [A, {**B, **VTT_FILE, "recording_type": None}]},
+    ],
+)
+@pytest.mark.asyncio
+async def test_waits_until_zoom_lists_every_part_of_the_event(early):
+    event = {"recording_files": [B], "topic": "", "start_time": ""}
+    full = {"recording_files": [A, B]}
+    with (
+        patch.object(backend, "fetch_recording", AsyncMock(side_effect=[early, full])),
+        patch("asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        recording = await backend._load_recording("access", "uuid", event)
+    assert recording["recording_files"] == [A, B]
+    sleep.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_part_deleted_in_zoom_does_not_block_the_rest():
+    event = {"recording_files": [A, B], "topic": "", "start_time": ""}
+    with (
+        patch.object(
+            backend, "fetch_recording", AsyncMock(return_value={"recording_files": [A]})
+        ),
+        patch("asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        recording = await backend._load_recording("access", "uuid", event)
+    assert recording["recording_files"] == [A]
+    assert sleep.await_count == 5
+
+
+@pytest.mark.asyncio
+async def test_waits_for_media_when_the_event_names_no_files():
+    event = {"recording_files": [], "topic": "", "start_time": ""}
+    answers = [{"recording_files": [VTT_FILE]}, {"recording_files": [A]}]
+    with (
+        patch.object(backend, "fetch_recording", AsyncMock(side_effect=answers)),
+        patch("asyncio.sleep", AsyncMock()),
+    ):
+        recording = await backend._load_recording("access", "uuid", event)
+    assert recording["recording_files"] == [A]
+
+
+@pytest.mark.parametrize("first", [None, {"recording_files": [A]}])
+@pytest.mark.asyncio
+async def test_hanging_zoom_api_ends_the_wait(monkeypatch, first):
+    monkeypatch.setattr(backend, "METADATA_SECONDS", 0.05)
+    answers = [first] if first else []
+
+    async def fetch(*_):
+        if answers:
+            return answers.pop()
+        await asyncio.Event().wait()
+
+    sleep = asyncio.sleep
+    event = {"recording_files": [A, B], "topic": "", "start_time": ""}
+    with (
+        patch.object(backend, "fetch_recording", fetch),
+        patch("asyncio.sleep", lambda _: sleep(0)),
+    ):
+        async with asyncio.timeout(5):
+            recording = await backend._load_recording("access", "uuid", event)
+    assert (recording and recording["recording_files"]) == (first and [A])

@@ -448,8 +448,12 @@ async def process_recording(
     if not files:
         logger.error("No recording files found for meeting {}", meeting_uuid)
         return
+    media = [f for f in files if f.get("file_type") in ("M4A", "MP4", None)]
+    if not media:
+        logger.error("No audio or video found for meeting {}", meeting_uuid)
+        return
     audio = next(
-        (f for f in files if f.get("recording_type") == "audio_only"), files[0]
+        (f for f in media if f.get("recording_type") == "audio_only"), media[0]
     )
     topic, start_time = recording.get("topic", ""), recording.get("start_time", "")
 

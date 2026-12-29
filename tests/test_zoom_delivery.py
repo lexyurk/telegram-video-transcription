@@ -235,3 +235,13 @@ async def test_same_file_name_keeps_transcripts_apart(temp_dir):
         second = await FileService.create_text_file("second", "transcript.txt")
     with open(first) as a, open(second) as b:
         assert (a.read(), b.read()) == ("first", "second")
+
+
+def test_subtitles_are_never_sent_as_audio(post_event, servers):
+    subtitles = [RECORDING["recording_files"][1]]
+    with patch.dict(RECORDING, recording_files=subtitles):
+        post_event("recording.transcript_completed")
+    assert servers.sent == []
+
+    post_event("recording.completed")
+    assert servers.methods == ["sendAudio", "sendDocument", "sendMessage"]

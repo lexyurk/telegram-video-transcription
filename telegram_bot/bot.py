@@ -84,7 +84,11 @@ def _incoming_media(message: Message) -> IncomingMedia | None:
     if file := message.document:
         return IncomingMedia("document", file.file_name, file.file_size)
     if file := message.audio:
-        name = file.file_name or f"audio_{file.file_id[:8]}.mp3"
+        extension = f".{(file.mime_type or '').split('/')[-1]}"
+        if extension not in SUPPORTED_EXTENSIONS:
+            # For example "mpeg", which is an MP3.
+            extension = ".mp3"
+        name = file.file_name or f"audio_{file.file_id[:8]}{extension}"
         return IncomingMedia("audio", name, file.file_size)
     if file := message.video:
         name = file.file_name or f"video_{file.file_id[:8]}.mp4"

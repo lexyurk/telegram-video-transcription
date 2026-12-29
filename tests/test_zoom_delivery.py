@@ -1,5 +1,6 @@
 """Zoom webhook to Telegram delivery, with fake Zoom and Telegram servers."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,7 +13,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from telegram_bot.services.file_service import FileService
-from zoom_backend.db import ensure_db, get_conn, save_connection, upsert_user
+from zoom_backend.db import (
+    ensure_db,
+    get_conn,
+    mark_delivered,
+    save_connection,
+    upsert_user,
+)
 
 BOT_TOKEN = "123:SECRET"
 RECORDING = {
@@ -39,6 +46,7 @@ class Servers:
         self.sent = []
         self.failing = set()
         self.audio_status = 200
+        self.api_down = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.telegram.org":
@@ -47,6 +55,8 @@ class Servers:
                 return httpx.Response(413)
             self.sent.append((method, request.read().decode(errors="replace")))
             return httpx.Response(200, json={"ok": True})
+        if self.api_down and request.url.host == "api.zoom.us":
+            raise httpx.ConnectTimeout("timed out", request=request)
         if request.url.path == "/rec/audio":
             return httpx.Response(self.audio_status, content=b"audio")
         if request.url.path == "/rec/names.vtt":
@@ -150,7 +160,53 @@ def test_rejected_audio_still_delivers_transcript(post_event, servers):
     servers.failing = {"sendAudio"}
     post_event("recording.completed")
 
-    assert servers.methods == ["sendMessage", "sendDocument", "sendMessage"]
+    assert servers.methods == ["sendDocument", "sendMessage"]
+    assert "audio file could not be sent" in servers.sent[0][1]
+
+
+def test_failure_after_delivery_does_not_send_the_transcript_again(post_event, servers):
+    # The summary and the error message about it both fail.
+    servers.failing = {"sendMessage"}
+    with pytest.raises(RuntimeError):
+        post_event("recording.completed")
+    post_event("recording.transcript_completed")
+
+    assert servers.methods.count("sendDocument") == 1
+
+
+@pytest.mark.parametrize("first_delivers", [True, False])
+@pytest.mark.asyncio
+async def test_event_during_processing_takes_over_only_after_a_failure(
+    post_event, first_delivers
+):
+    from zoom_backend import app as backend
+
+    runs = []
+
+    async def process(meeting_uuid):
+        runs.append(meeting_uuid)
+        await asyncio.sleep(0)
+        if len(runs) > 1 or first_delivers:
+            with get_conn(backend.get_settings().zoom_db_path) as conn:
+                mark_delivered(conn, meeting_uuid)
+
+    with patch.object(backend, "process_recording", process):
+        await asyncio.gather(*(backend.deliver_recording("m") for _ in range(3)))
+    assert len(runs) == (1 if first_delivers else 2)
+
+
+def test_bridge_copy_is_deleted(post_event, servers, temp_dir, monkeypatch):
+    monkeypatch.setattr("zoom_backend.app.get_bridge_chat_id", lambda *_: 999)
+    post_event("recording.completed")
+    assert servers.methods.count("sendDocument") == 2
+    assert list(temp_dir.iterdir()) == []
+
+
+def test_unreachable_zoom_api_falls_back_to_the_event(post_event, servers):
+    servers.api_down = True
+    with patch("asyncio.sleep", AsyncMock()):
+        post_event("recording.completed")
+    assert "sendDocument" in servers.methods
 
 
 def test_failed_delivery_hides_token_and_is_retried(post_event, servers, temp_dir):

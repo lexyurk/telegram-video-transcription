@@ -32,7 +32,7 @@ def ensure_db(path: str) -> None:
             """
         )
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS claimed_meetings (zoom_meeting_uuid TEXT PRIMARY KEY)"
+            "CREATE TABLE IF NOT EXISTS delivered_meetings (zoom_meeting_uuid TEXT PRIMARY KEY)"
         )
         # Migration: add bridge_chat_id column to zoom_connections if missing
         _migrate_add_bridge_chat_id(conn)
@@ -150,21 +150,19 @@ def delete_connection(conn: sqlite3.Connection, zoom_user_id: str) -> None:
     conn.execute("DELETE FROM zoom_connections WHERE zoom_user_id = ?", (zoom_user_id,))
 
 
-def claim_meeting(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> bool:
-    """Reserve a meeting for processing. False if it is taken or already delivered."""
-    cur = conn.execute(
-        "INSERT OR IGNORE INTO claimed_meetings(zoom_meeting_uuid) VALUES(?)",
-        (zoom_meeting_uuid,),
-    )
-    return cur.rowcount == 1
-
-
-def release_meeting(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> None:
-    """Let a later Zoom event process a meeting that was not delivered."""
+def mark_delivered(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> None:
     conn.execute(
-        "DELETE FROM claimed_meetings WHERE zoom_meeting_uuid = ?",
+        "INSERT OR IGNORE INTO delivered_meetings(zoom_meeting_uuid) VALUES(?)",
         (zoom_meeting_uuid,),
     )
+
+
+def is_delivered(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> bool:
+    cur = conn.execute(
+        "SELECT 1 FROM delivered_meetings WHERE zoom_meeting_uuid = ?",
+        (zoom_meeting_uuid,),
+    )
+    return cur.fetchone() is not None
 
 
 def get_connection_by_telegram_user_id(

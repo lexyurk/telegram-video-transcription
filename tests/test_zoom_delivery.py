@@ -598,3 +598,46 @@ def test_part_published_during_processing_is_included(two_parts, post_event, ser
         "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
     )
     assert servers.methods.count("sendAudio") == 2
+
+
+@pytest.mark.asyncio
+async def test_part_named_by_an_event_during_processing_is_included(
+    two_parts, post_event, servers
+):
+    from zoom_backend import app as backend
+
+    first = [file for file in PARTS if "first" in file["download_url"]]
+    second = [file for file in PARTS if "second" in file["download_url"]]
+    service = backend.TranscriptionService
+    transcribe = service.transcribe_with_segments.side_effect
+    queued = []
+
+    async def publish_second_part(path):
+        if not queued:
+            RECORDING["recording_files"] = PARTS
+            event = backend.deliver_recording("m", "host", 222, second)
+            queued.append(asyncio.create_task(event))
+            await asyncio.sleep(0)
+        return await transcribe(path)
+
+    with (
+        patch.dict(RECORDING, recording_files=first),
+        patch.object(
+            service, "transcribe_with_segments", side_effect=publish_second_part
+        ),
+    ):
+        await backend.deliver_recording("m", "host", 222, first)
+        await queued[0]
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    assert servers.methods.count("sendAudio") == 2
+
+
+def test_failed_last_check_still_delivers(two_parts, post_event, servers):
+    from zoom_backend import app as backend
+
+    answers = AsyncMock(side_effect=[RECORDING, httpx.ConnectTimeout("slow")])
+    with patch.object(backend, "fetch_recording", answers):
+        post_event("recording.completed")
+    assert "Alice: Yes" in _document(servers)

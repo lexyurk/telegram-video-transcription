@@ -65,7 +65,8 @@ async def test_no_diagram_is_invented_when_extraction_fails(kind):
         ("relationship", {"entities": "API", "relationships": []}),
         ("timeline", {"events": [], "title": "Overview"}),
         ("hierarchy", {"error": "No hierarchy was discussed"}),
-        ("chart", {"data": {"Latency": "unknown"}, "title": "Overview"}),
+        ("hierarchy", {"error": {"message": "No hierarchy was discussed"}}),
+        ("chart", {"data": {"AWS": "1.2 million", "GCP": 800}, "chart_type": "pie"}),
         ("chart", ["Latency", 1]),
     ],
 )
@@ -77,10 +78,10 @@ async def test_answers_without_data_are_not_drawn(kind, answer):
 @pytest.mark.asyncio
 async def test_quoted_numbers_keep_their_values():
     model = MagicMock()
-    answer = {"data": {"A": "100", "B": "20", "C": "unknown"}}
+    answer = {"data": {"A": "1,200", "B": "20", "C": "$4.5", "D": "45 %", "E": 7}}
     model.generate_text = AsyncMock(return_value=json.dumps(answer))
     data, _ = await DiagramDataExtractor(model).extract_chart_data("text")
-    assert data == {"A": 100, "B": 20}
+    assert data == {"A": 1200, "B": 20, "C": 4.5, "D": 45, "E": 7}
 
 
 @pytest.mark.parametrize(

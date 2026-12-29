@@ -438,7 +438,7 @@ Use `/memory on` to enable indexing
                 "**Examples:**\n"
                 "• `/diagram` - Creates a generic diagram\n"
                 "• `/diagram show the decision flow` - Creates a diagram focused on decisions\n"
-                "• `/diagram map the relationships between people` - Creates a relationship diagram\n\n"
+                "• `/diagram map the dependencies between services` - Creates a relationship diagram\n\n"
                 "The diagram will be generated based on the transcript content! 🎨",
                 parse_mode="Markdown",
             )

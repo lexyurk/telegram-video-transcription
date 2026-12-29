@@ -613,7 +613,7 @@ class PythonDiagramGenerator:
                     ax.text(
                         bar.get_x() + bar.get_width() / 2.0,
                         height,
-                        f"{height:.1f}",
+                        f"{height:,.4f}".rstrip("0").rstrip("."),
                         ha="center",
                         va="bottom",
                         fontweight="bold",

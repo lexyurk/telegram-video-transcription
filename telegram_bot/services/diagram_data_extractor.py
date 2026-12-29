@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 
 from loguru import logger
 
@@ -25,13 +26,20 @@ def _links(data: dict, key: str) -> list[tuple]:
     ]
 
 
-def _number(value: object) -> float | None:
-    """Read a number, also from text such as "100"."""
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
+def _number(value: object) -> float:
+    """Read a number, also from text such as "1,200", "$40" or "45%"."""
+    if isinstance(value, str):
+        text = re.sub(r"^[$€£₽]\s*|\s*[%$€£₽]$", "", value.strip())
+        # A comma or space followed by exactly three digits separates thousands.
+        if re.fullmatch(r"-?\d{1,3}([, \u00a0]\d{3})+(\.\d+)?", text):
+            text = re.sub(r"[, \u00a0]", "", text)
+        value = text
+    if isinstance(value, bool):
+        raise ValueError(f"Not a number: {value}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"Not a number: {value}")
+    return number
 
 
 class DiagramDataExtractor:
@@ -48,6 +56,8 @@ class DiagramDataExtractor:
         data = json.loads(result)
         if not isinstance(data, dict):
             raise ValueError("The model did not return a JSON object")
+        if "error" in data:
+            raise ValueError("The model returned an error instead of data")
         return data
 
     async def analyze_transcript_for_diagram_type(self, transcript: str) -> str:
@@ -412,11 +422,11 @@ Technical Discussion Transcript:
 {transcript}"""
 
         parsed_data = await self._generate_json(base_prompt)
-        numbers = {
+        # One unreadable value fails the chart. Without it, shares would be wrong.
+        chart_data = {
             str(name): _number(value)
             for name, value in (parsed_data.get("data") or {}).items()
         }
-        chart_data = {k: v for k, v in numbers.items() if v is not None}
         if not chart_data:
             raise ValueError("The model returned no numbers")
         chart_type = parsed_data.get("chart_type", "bar")

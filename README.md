@@ -9,7 +9,7 @@ A Telegram bot that transcribes video and audio files using Deepgram AI and crea
 - 🔍 **NEW: RAG-Powered Search**: Ask questions across all your meetings using semantic search with ChromaDB
 - 📊 **Diagram Generation**: Creates visual diagrams from transcripts (flowcharts, relationship maps, timelines, hierarchies and charts)
 - 💬 **Transcript Q&A**: Ask questions about individual transcript files by replying to them
-- 📅 **Recording Date Tracking**: Automatically extracts and displays recording dates from video metadata
+- 📅 **Recording Date Tracking**: Adds the date of the Telegram message or Zoom recording to the transcript
 - 🌍 **Automatic Language Detection**: No need to specify language - Deepgram detects automatically
 - 🎙️ **Speaker Diarization**: Identifies different speakers in conversations
 - 👥 **Smart Speaker Names**: AI-powered detection of actual speaker names from conversations
@@ -35,7 +35,7 @@ Backend endpoints (FastAPI):
 
 Bot commands:
 - `/connect` → deep-link to backend connect endpoint
-- `/status` → basic backend reachability
+- `/status` → whether the backend is configured
 - `/disconnect` → instructions for uninstall
 
 ## Supported File Formats
@@ -52,7 +52,7 @@ Bot commands:
 
 1. **File Upload**: Upload video/audio files up to 2GB
 2. **Download**: Uses Bot API for small files (<50MB) or MTProto for large files
-3. **Media Analysis**: Extracts recording date and duration metadata
+3. **Media Analysis**: Reads the duration
 4. **Transcription**: Deepgram Nova-2 with speaker diarization and smart formatting
 5. **Speaker Identification**: AI analyzes conversation to identify actual speaker names
 6. **Name Replacement**: Replaces "Speaker 0" with real names like "Alexander"
@@ -393,8 +393,8 @@ The Telegram bot and Zoom backend should be deployed to a server with Docker:
 - `/help` - Show help information
 - `/diagram` - Create a diagram from a transcript (reply to a .txt file)
 - `/connect` - Connect your Zoom account for automatic recording processing
-- `/status` - Check Zoom integration backend status
-- `/disconnect` - Disconnect your Zoom account
+- `/status` - Check that the Zoom integration is set up
+- `/disconnect` - How to disconnect your Zoom account
 - **Reply to transcript files** - Ask questions about a specific transcript by replying to the .txt file
 
 ### 💬 Transcript Q&A
@@ -436,7 +436,7 @@ The bot supports creating visual diagrams from transcripts using AI:
 #### Usage Examples:
 - `/diagram` - Creates a generic diagram based on conversation content
 - `/diagram show the decision flow` - Creates a diagram focused on decision points
-- `/diagram map the relationships between people` - Creates a relationship diagram  
+- `/diagram map the dependencies between services` - Creates a relationship diagram
 - `/diagram create a system architecture` - Creates a technical system diagram
 
 #### Diagram Types:

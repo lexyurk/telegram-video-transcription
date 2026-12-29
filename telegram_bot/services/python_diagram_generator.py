@@ -82,15 +82,14 @@ class PythonDiagramGenerator:
             try:
                 # Try hierarchical layout first
                 pos = nx.nx_agraph.graphviz_layout(G, prog="dot")
-            except:
+            except Exception:
                 # Fallback to spring layout with better spacing
                 pos = nx.spring_layout(G, k=5, iterations=150, seed=42)
 
             # Draw nodes with different colors and sizes based on type
             node_colors = []
             node_sizes = []
-            node_shapes = []
-            for node_id, data in G.nodes(data=True):
+            for _node_id, data in G.nodes(data=True):
                 node_type = data.get("node_type", "service")
 
                 # Set colors based on technical component type
@@ -161,7 +160,7 @@ class PythonDiagramGenerator:
                 font_color="white",
                 font_weight="bold",
                 ax=ax,
-                bbox=dict(boxstyle="round,pad=0.3", facecolor="black", alpha=0.8),
+                bbox={"boxstyle": "round,pad=0.3", "facecolor": "black", "alpha": 0.8},
             )
 
             # Draw edge labels
@@ -173,15 +172,19 @@ class PythonDiagramGenerator:
                     edge_labels,
                     font_size=9,
                     font_color=self.colors["text"],
-                    bbox=dict(boxstyle="round,pad=0.2", facecolor="#f0f0f0", alpha=0.9),
+                    bbox={
+                        "boxstyle": "round,pad=0.2",
+                        "facecolor": "#f0f0f0",
+                        "alpha": 0.9,
+                    },
                     ax=ax,
                 )
 
             # Add legend for node types
             legend_elements = []
-            unique_types = set(
+            unique_types = {
                 data.get("node_type", "service") for _, data in G.nodes(data=True)
-            )
+            }
 
             # Define better labels for technical components
             type_labels = {
@@ -267,7 +270,7 @@ class PythonDiagramGenerator:
                 if len(rel) >= 2:
                     weight = (
                         rel[2]
-                        if len(rel) > 2 and isinstance(rel[2], (int, float))
+                        if len(rel) > 2 and isinstance(rel[2], int | float)
                         else 1
                     )
                     rel_type = rel[3] if len(rel) > 3 else ""
@@ -362,7 +365,11 @@ class PythonDiagramGenerator:
                     edge_labels,
                     font_size=7,
                     font_color=self.colors["text"],
-                    bbox=dict(boxstyle="round,pad=0.1", facecolor="white", alpha=0.8),
+                    bbox={
+                        "boxstyle": "round,pad=0.1",
+                        "facecolor": "white",
+                        "alpha": 0.8,
+                    },
                     ax=ax,
                 )
 
@@ -434,7 +441,9 @@ class PythonDiagramGenerator:
             )
 
             # Draw event points and labels
-            for i, (x_pos, label, color) in enumerate(zip(x_positions, labels, colors)):
+            for i, (x_pos, label, color) in enumerate(
+                zip(x_positions, labels, colors, strict=False)
+            ):
                 # Draw point
                 ax.scatter(
                     x_pos,
@@ -465,23 +474,24 @@ class PythonDiagramGenerator:
                     fontsize=10,
                     fontweight="bold",
                     color=self.colors["text"],
-                    bbox=dict(
-                        boxstyle="round,pad=0.4",
-                        facecolor=color,
-                        alpha=0.8,
-                        edgecolor="white",
-                        linewidth=1,
-                    ),
-                    arrowprops=dict(
-                        arrowstyle="->", color=self.colors["accent"], alpha=0.8, lw=2
-                    ),
+                    bbox={
+                        "boxstyle": "round,pad=0.4",
+                        "facecolor": color,
+                        "alpha": 0.8,
+                        "edgecolor": "white",
+                        "linewidth": 1,
+                    },
+                    arrowprops={
+                        "arrowstyle": "->",
+                        "color": self.colors["accent"],
+                        "alpha": 0.8,
+                        "lw": 2,
+                    },
                 )
 
             # Add legend for event types
             legend_elements = []
-            unique_types = set(
-                event.get("type", "discussion") for event in sorted_events
-            )
+            unique_types = {event.get("type", "discussion") for event in sorted_events}
             for event_type in unique_types:
                 color = self.colors.get(event_type, self.colors["discussion"])
                 legend_elements.append(
@@ -572,7 +582,7 @@ class PythonDiagramGenerator:
             for node in G.nodes():
                 try:
                     levels[node] = nx.shortest_path_length(G, root, node)
-                except:
+                except Exception:
                     levels[node] = 0
 
             max_level = max(levels.values()) if levels else 0
@@ -660,7 +670,7 @@ class PythonDiagramGenerator:
 
             if chart_type == "pie":
                 colors = sns.color_palette("husl", len(labels))
-                wedges, texts, autotexts = ax.pie(
+                _, _, autotexts = ax.pie(
                     values,
                     labels=labels,
                     autopct="%1.1f%%",

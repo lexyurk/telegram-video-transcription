@@ -84,7 +84,7 @@ async def zoom_callback(code: str, state: str) -> PlainTextResponse:
     try:
         s = jwt.decode(state, settings.state_secret, algorithms=["HS256"])  # type: ignore[arg-type]
     except Exception:
-        raise HTTPException(status_code=400, detail="bad state")
+        raise HTTPException(status_code=400, detail="bad state") from None
 
     basic = base64.b64encode(
         f"{settings.zoom_client_id}:{settings.zoom_client_secret}".encode()
@@ -104,7 +104,7 @@ async def zoom_callback(code: str, state: str) -> PlainTextResponse:
         except httpx.HTTPStatusError as e:
             raise HTTPException(
                 status_code=400, detail=f"token exchange failed: {e.response.text}"
-            )
+            ) from e
         tokens = tok.json()
 
         me = await client.get(
@@ -173,7 +173,7 @@ async def zoom_webhook(request: Request, background_tasks: BackgroundTasks):
     try:
         body = json.loads(raw.decode())
     except Exception:
-        raise HTTPException(status_code=400, detail="invalid json")
+        raise HTTPException(status_code=400, detail="invalid json") from None
 
     # CRC validation
     if body.get("event") == "endpoint.url_validation":
@@ -608,18 +608,6 @@ async def process_recording(
         best_mapping: dict[str, str] = {}
         best_score = 0.0
 
-        # Coarse-to-fine: 1s step first, then refine +/- 0.5s around best
-        def score_mapping(mp: dict[str, str]) -> float:
-            # Sum durations of selected name per speaker
-            total = 0.0
-            # Build quick lookup of durations per speaker-name
-            per_speaker: dict[int, dict[str, float]] = {}
-            for seg in diar_segments:
-                per_speaker.setdefault(int(seg.get("speaker", 0)), {})
-            # Recompute per_speaker durations at offset 0 and reuse _align_names_by_overlap logic would duplicate work
-            # Here, we simply count count of mapped speakers as proxy when scoring mapping
-            return float(len(mp))
-
         # Define search window
         if center_offset_seconds is None:
             start_off = -30.0
@@ -659,28 +647,6 @@ async def process_recording(
             # step 1.0 seconds
             off += 1.0
         return best_mapping
-
-    async def _find_any_vtt_text(
-        files: list[dict[str, Any]], token: str
-    ) -> str | None:
-        """
-        Last-resort scan through non-media recording files to find any VTT-like text.
-        Avoids fetching large media by filtering likely text types.
-        """
-        if not files:
-            return None
-        candidate_types = {"TRANSCRIPT", "CC", "TIMELINE", "CHAT"}
-        for f in files:
-            ftype = (f.get("file_type") or f.get("recording_type") or "").upper()
-            if ftype not in candidate_types:
-                continue
-            url = f.get("download_url")
-            if not url:
-                continue
-            txt = await _download_text(url, token)
-            if txt and txt.strip().upper().startswith("WEBVTT"):
-                return txt
-        return None
 
     data: dict[str, Any] = {}
     files: list = []

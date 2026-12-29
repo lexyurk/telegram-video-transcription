@@ -215,20 +215,6 @@ def insert_recording_if_new(
         return False
 
 
-def get_connection_by_telegram(
-    conn: sqlite3.Connection, telegram_user_id: int, chat_id: int
-) -> sqlite3.Row | None:
-    cur = conn.execute(
-        """
-        SELECT zc.* FROM zoom_connections zc
-        JOIN users u ON u.id = zc.user_id
-        WHERE u.telegram_user_id = ? AND u.chat_id = ?
-        """,
-        (telegram_user_id, chat_id),
-    )
-    return cur.fetchone()
-
-
 def get_connection_by_telegram_user_id(
     conn: sqlite3.Connection, telegram_user_id: int
 ) -> sqlite3.Row | None:

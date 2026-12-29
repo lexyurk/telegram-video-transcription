@@ -134,7 +134,7 @@ class TestCreateAIModel:
             mock_settings.return_value.gemini_model = "gemini-3-pro-preview"
 
             with patch("telegram_bot.services.ai_model.GeminiModel") as mock_gemini:
-                result = create_ai_model()
+                create_ai_model()
 
                 mock_gemini.assert_called_once_with(
                     api_key="google_key", model_name="gemini-3-pro-preview"
@@ -150,7 +150,7 @@ class TestCreateAIModel:
             mock_settings.return_value.gemini_model = "gemini-3-pro-preview"
 
             with patch("telegram_bot.services.ai_model.GeminiModel") as mock_gemini:
-                result = create_ai_model()
+                create_ai_model()
 
                 mock_gemini.assert_called_once_with(
                     api_key="google_key", model_name="gemini-3-pro-preview"
@@ -166,7 +166,7 @@ class TestCreateAIModel:
             mock_settings.return_value.claude_model = "claude-sonnet-4-20250514"
 
             with patch("telegram_bot.services.ai_model.ClaudeModel") as mock_claude:
-                result = create_ai_model()
+                create_ai_model()
 
                 mock_claude.assert_called_once_with(
                     api_key="anthropic_key", model_name="claude-sonnet-4-20250514"

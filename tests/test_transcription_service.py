@@ -47,12 +47,45 @@ async def test_first_sentence_at_zero_keeps_its_segment(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_incomplete_word_does_not_lose_the_transcript(tmp_path):
+async def test_incomplete_parts_do_not_lose_the_rest(tmp_path):
     transcript, segments = await _transcribe(
         tmp_path,
-        {"transcript": "Hello.", "words": [{"word": "hello", "speaker": 0}]},
+        {
+            "transcript": "Hello. Bye.",
+            "paragraphs": {
+                "paragraphs": [
+                    {
+                        "speaker": 0,
+                        "sentences": [
+                            _sentence("Hello.", 0.0, 1.0),
+                            _sentence("Bye.", None, None),
+                            {"start": 2.0, "end": 3.0},
+                        ],
+                    },
+                    {"speaker": 1, "sentences": None},
+                    {"speaker": 1},
+                ]
+            },
+        },
     )
-    assert (transcript, segments) == ("Hello.", [])
+    assert transcript == "Speaker 0: Hello. Bye."
+    assert [s["text"] for s in segments] == ["Hello."]
+
+
+@pytest.mark.asyncio
+async def test_untimed_word_is_left_out_of_segments(tmp_path):
+    transcript, segments = await _transcribe(
+        tmp_path,
+        {
+            "transcript": "yes please",
+            "words": [
+                {"word": "yes", "speaker": 0},
+                {"word": "please", "speaker": 0, "start": 1.0, "end": 1.5},
+            ],
+        },
+    )
+    assert transcript == "yes please"
+    assert [s["text"] for s in segments] == ["please"]
 
 
 @pytest.mark.asyncio

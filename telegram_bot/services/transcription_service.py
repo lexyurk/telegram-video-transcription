@@ -94,28 +94,37 @@ class TranscriptionService:
             transcript = _format_transcript(
                 alternative, get_settings().enable_diarization
             )
+            return transcript or None, _extract_segments(alternative)
         except Exception:
             logger.exception("Transcription failed")
             return None, []
-        try:
-            return transcript or None, _extract_segments(alternative)
-        except Exception:
-            # Segments only help to match names. The transcript is complete without them.
-            logger.exception("Reading transcript segments failed")
-            return transcript or None, []
 
 
-def _paragraphs(alternative: dict[str, Any]) -> list[dict[str, Any]]:
-    return (alternative.get("paragraphs") or {}).get("paragraphs") or []
+def _paragraphs(alternative: dict[str, Any]) -> list[tuple[Any, list[dict[str, Any]]]]:
+    """Return (speaker, sentences) pairs, without sentences that have no text."""
+    paragraphs = (alternative.get("paragraphs") or {}).get("paragraphs") or []
+    return [
+        (
+            paragraph.get("speaker"),
+            [
+                sentence
+                for sentence in paragraph.get("sentences") or []
+                if (sentence.get("text") or "").strip()
+            ],
+        )
+        for paragraph in paragraphs
+    ]
+
+
+def _is_timed(item: dict[str, Any]) -> bool:
+    return item.get("start") is not None and item.get("end") is not None
 
 
 def _format_transcript(alternative: dict[str, Any], label_speakers: bool) -> str:
     """Join paragraphs as "Speaker N: text", or return the plain transcript."""
     sections = []
-    for paragraph in _paragraphs(alternative):
-        sentences = (s["text"].strip() for s in paragraph["sentences"])
-        text = " ".join(s for s in sentences if s)
-        speaker = paragraph.get("speaker")
+    for speaker, sentences in _paragraphs(alternative):
+        text = " ".join(sentence["text"].strip() for sentence in sentences)
         if text and label_speakers and speaker is not None:
             text = f"Speaker {int(speaker)}: {text}"
         if text:
@@ -129,17 +138,18 @@ def _extract_segments(alternative: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "start": sentence["start"],
             "end": sentence["end"],
-            "speaker": int(paragraph["speaker"]),
+            "speaker": int(speaker),
             "text": sentence["text"],
         }
-        for paragraph in _paragraphs(alternative)
-        if paragraph.get("speaker") is not None
-        for sentence in paragraph["sentences"]
+        for speaker, sentences in _paragraphs(alternative)
+        if speaker is not None
+        for sentence in sentences
+        if _is_timed(sentence)
     ]
     if segments:
         return segments
     for word in alternative.get("words") or []:
-        if word.get("speaker") is None:
+        if word.get("speaker") is None or not word.get("word") or not _is_timed(word):
             continue
         speaker = int(word["speaker"])
         last = segments[-1] if segments else None

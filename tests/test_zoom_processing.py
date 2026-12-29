@@ -1,13 +1,15 @@
+import io
 from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from loguru import logger
 
 from zoom_backend import app as backend
 from zoom_backend.telegram_sender import send_message
 from zoom_backend.vtt import match_speaker_names
-from zoom_backend.zoom_client import download_audio
+from zoom_backend.zoom_client import download_audio, fetch_recording
 
 VTT = "WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\nAlice: Hello there everyone\n"
 VTT_FILE = {"file_type": "TRANSCRIPT", "download_url": "https://zoom.us/names.vtt"}
@@ -67,18 +69,64 @@ def test_names_keep_the_order_speakers_first_spoke():
     assert list(match_speaker_names(segments, cues)) == ["0", "1"]
 
 
+def _disconnect(request):
+    raise httpx.RemoteProtocolError("Server disconnected", request=request)
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda request: httpx.Response(429),
+        lambda request: httpx.Response(302),
+        _disconnect,
+    ],
+)
 @pytest.mark.asyncio
-async def test_telegram_errors_do_not_contain_the_bot_token():
+async def test_telegram_failures_are_raised_and_logged_without_the_token(handler):
+    log = io.StringIO()
+    # Even a log handler that prints variables must not show the token.
+    handler_id = logger.add(log, diagnose=True, backtrace=True)
+    try:
+        with (
+            _http(handler),
+            patch(
+                "zoom_backend.telegram_sender.get_settings",
+                return_value=MagicMock(telegram_bot_token="123:SECRET"),
+            ),
+            pytest.raises(RuntimeError) as error,
+        ):
+            try:
+                await send_message(1, "hi")
+            except RuntimeError:
+                logger.exception("failed")
+                raise
+    finally:
+        logger.remove(handler_id)
+    assert "failed" in log.getvalue()
+    assert "SECRET" not in str(error.value) + log.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_empty_file_list_from_zoom_replaces_the_webhook_files():
+    webhook = {"recording_files": [VTT_FILE], "topic": "", "start_time": ""}
+    fetched = {"recording_files": []}
+    with patch.object(backend, "fetch_recording", AsyncMock(return_value=fetched)):
+        recording = await backend._load_recording("access", "uuid", webhook)
+    assert recording["recording_files"] == []
+
+
+@pytest.mark.asyncio
+async def test_null_recording_metadata_is_an_error():
     with (
-        _http(lambda request: httpx.Response(429)),
-        patch(
-            "zoom_backend.telegram_sender.get_settings",
-            return_value=MagicMock(telegram_bot_token="123:SECRET"),
-        ),
-        pytest.raises(RuntimeError) as error,
+        _http(lambda request: httpx.Response(200, content=b"null")),
+        pytest.raises(ValueError),
     ):
-        await send_message(1, "hi")
-    assert "SECRET" not in str(error.value)
+        await fetch_recording("access", "uuid")
+
+
+@pytest.mark.parametrize("value", [1767348000, None, "", "soon"])
+def test_unreadable_start_time_is_ignored(value):
+    assert backend._parse_zoom_time(value) is None
 
 
 @pytest.mark.asyncio

@@ -18,10 +18,16 @@ async def _call(method: str, data: dict, file: tuple[str, str] | None = None) ->
             with open(path, "rb") as content:
                 return await client.post(url, data=payload, files={field: content})
 
-        response = await post({**data, "parse_mode": "Markdown"})
-        if response.status_code == 400:
-            response = await post(data)
-        if response.is_error:
+        try:
+            response = await post({**data, "parse_mode": "Markdown"})
+            if response.status_code == 400:
+                response = await post(data)
+        except httpx.HTTPError as e:
+            # The original traceback contains the URL, and so the bot token.
+            raise RuntimeError(
+                f"Telegram {method} failed: {type(e).__name__}"
+            ) from None
+        if not response.is_success:
             # raise_for_status() would put the URL, and so the bot token, in the error.
             raise RuntimeError(
                 f"Telegram {method} failed with HTTP {response.status_code}"

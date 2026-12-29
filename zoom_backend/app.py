@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import re
+import sys
 import time
 import urllib.parse
 from datetime import UTC, datetime
@@ -51,6 +52,10 @@ from zoom_backend.zoom_client import (
     pick_transcript_file,
     request_tokens,
 )
+
+# Tracebacks must not print variables: request URLs contain tokens.
+logger.remove()
+logger.add(sys.stderr, diagnose=False)
 
 app = FastAPI(title="Zoom Integration Backend")
 
@@ -303,7 +308,7 @@ async def _get_access_token(zoom_user_id: str) -> str | None:
 def _parse_zoom_time(value: str | None) -> datetime | None:
     try:
         parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
-    except ValueError:
+    except (ValueError, TypeError, AttributeError):
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
@@ -320,8 +325,13 @@ def _offset_hint(
 
 
 def _merge(recording: dict[str, Any], newer: dict[str, Any]) -> None:
-    """Update recording metadata, keeping values the newer response lacks."""
-    recording.update({key: value for key, value in newer.items() if value})
+    """Update recording metadata, keeping values the newer response lacks.
+
+    An empty file list is an answer, not a gap: it replaces the older list.
+    """
+    recording.update(
+        {k: v for k, v in newer.items() if v or (k == "recording_files" and v == [])}
+    )
 
 
 async def _names_from_zoom_transcript(
@@ -397,12 +407,9 @@ async def _load_recording(
         try:
             _merge(recording, await fetch_recording(access_token, meeting_uuid))
             return recording
-        except httpx.HTTPStatusError as e:
-            logger.error(
-                "Fetching recording failed: status={} body={}",
-                e.response.status_code,
-                e.response.text,
-            )
+        except (httpx.HTTPStatusError, ValueError) as e:
+            body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
+            logger.error("Fetching recording failed: {} body={}", e, body)
             if recording["recording_files"]:
                 return recording
             await asyncio.sleep(5)

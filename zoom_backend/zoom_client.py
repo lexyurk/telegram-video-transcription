@@ -48,7 +48,10 @@ async def fetch_recording(access_token: str, meeting_uuid: str) -> dict[str, Any
             params={"include_fields": "download_access_token", "ttl": "60"},
         )
         response.raise_for_status()
-        return response.json()
+        recording = response.json()
+        if not isinstance(recording, dict):
+            raise ValueError("Zoom returned no recording metadata")
+        return recording
 
 
 async def fetch_participants(access_token: str, meeting_uuid: str) -> list[str]:

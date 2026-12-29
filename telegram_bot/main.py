@@ -13,7 +13,7 @@ from telegram_bot.config import get_settings
 def setup_logging() -> None:
     """Configure logging with loguru."""
     settings = get_settings()
-    # Remove default handler
+    # Remove default handler. Tracebacks must not print variables such as API keys.
     logger.remove()
 
     # Add console handler with custom format
@@ -22,6 +22,7 @@ def setup_logging() -> None:
         level=settings.log_level,
         format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
         colorize=True,
+        diagnose=False,
     )
 
     # Add file handler for errors
@@ -34,6 +35,7 @@ def setup_logging() -> None:
         rotation="1 day",
         retention="7 days",
         format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+        diagnose=False,
     )
 
     logger.add(
@@ -42,6 +44,7 @@ def setup_logging() -> None:
         rotation="1 day",
         retention="30 days",
         format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+        diagnose=False,
     )
 
 

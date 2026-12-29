@@ -1,31 +1,23 @@
-# Telegram Video Transcription Bot Makefile
-
-.PHONY: help install test lint format check run clean docker-build docker-run
+.PHONY: help install test lint format check run run-backend clean docker-build docker-up docker-down
 
 help: ## Show this help message
-	@echo 'Usage: make [target]'
-	@echo ''
-	@echo 'Targets:'
-	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 install: ## Install dependencies
-	uv sync --dev
+	uv sync
 
 test: ## Run tests
-	uv run --with pytest pytest tests/ -v
+	uv run pytest
 
-lint: ## Run linting checks
-	uv run --with ruff ruff check src/ tests/
-	uv run --with black black --check src/ tests/
+lint: ## Check lint and formatting
+	uv run ruff check .
+	uv run ruff format --check .
 
-format: ## Format code with black
-	uv run --with black black src/ tests/
-	uv run --with ruff ruff check src/ tests/ --fix
+format: ## Format code and apply safe lint fixes
+	uv run ruff check --fix .
+	uv run ruff format .
 
-mypy: ## Run type checking
-	uv run --with mypy mypy src/
-
-check: lint mypy test ## Run all checks (lint, type check, test)
+check: lint test ## Run all checks
 
 run: ## Run the bot
 	uv run python main.py
@@ -33,28 +25,15 @@ run: ## Run the bot
 run-backend: ## Run the Zoom FastAPI backend
 	uv run uvicorn zoom_backend.app:app --host 0.0.0.0 --port 8080 --proxy-headers
 
-clean: ## Clean up temporary files
-	rm -rf temp/
-	rm -rf .pytest_cache/
-	rm -rf .mypy_cache/
-	find . -type d -name __pycache__ -exec rm -rf {} +
-	find . -type f -name "*.pyc" -delete
+clean: ## Remove caches (keeps temp/, which holds the databases)
+	rm -rf .pytest_cache .ruff_cache
+	find . -path ./.venv -prune -o -type d -name __pycache__ -exec rm -rf {} +
 
-docker-build: ## Build Docker image
-	docker build -t telegram-transcription-bot .
+docker-build: ## Build the Docker image
+	docker compose build
 
-docker-run: ## Run in Docker (requires .env file)
-	docker run --env-file .env telegram-transcription-bot
+docker-up: ## Start all services
+	docker compose up -d
 
-docker-compose-up: ## Run with docker-compose
-	docker-compose up -d
-
-docker-compose-down: ## Stop docker-compose services
-	docker-compose down
-
-dev-setup: install ## Set up development environment
-	@echo "Development environment set up!"
-	@echo "1. Copy .env.example to .env and fill in your API keys"
-	@echo "2. Run 'make run' to start the bot"
-	@echo "3. Run 'make test' to run tests"
-	@echo "4. Run 'make check' to run all quality checks" 
+docker-down: ## Stop all services
+	docker compose down

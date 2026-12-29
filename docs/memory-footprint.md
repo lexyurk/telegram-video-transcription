@@ -25,7 +25,7 @@ For the locked environment (Python 3.12 avoids the pinned NumPy version's missin
 3.13 wheel):
 
 ```sh
-uv sync --frozen --extra dev --no-install-project --python 3.12
+uv sync --frozen --no-install-project --python 3.12
 # Match the measured live dependency versions in the local env only:
 uv pip install 'deepgram-sdk==7.1.1' 'httpx==0.28.1' 'chromadb==1.5.9' 'matplotlib==3.10.9' 'seaborn==0.13.2'
 .venv/bin/python scripts/measure_import_memory.py

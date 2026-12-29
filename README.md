@@ -476,11 +476,8 @@ The AI automatically chooses the best diagram type based on your content:
 uv sync --dev
 
 # Run linting
-uv run ruff check src/
-uv run black --check src/
-
-# Run type checking
-uv run mypy src/
+uv run ruff check .
+uv run ruff format --check .
 
 # Run tests
 uv run pytest
@@ -488,9 +485,7 @@ uv run pytest
 
 ### Code Quality Tools
 
-- **Black**: Code formatting
-- **Ruff**: Fast Python linter
-- **MyPy**: Static type checking
+- **Ruff**: Linting and formatting
 - **pytest**: Testing framework
 
 ### Project Structure

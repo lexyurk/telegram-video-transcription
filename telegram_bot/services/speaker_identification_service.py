@@ -188,7 +188,7 @@ Transcript:
                         # Ensure all keys are strings and values are strings
                         validated_names = {}
                         for speaker_id, name in speaker_names.items():
-                            if isinstance(speaker_id, (str, int)) and isinstance(
+                            if isinstance(speaker_id, str | int) and isinstance(
                                 name, str
                             ):
                                 validated_names[str(speaker_id)] = name.strip()

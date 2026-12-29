@@ -69,55 +69,6 @@ class Analytics:
         except Exception:
             pass
 
-    def alias(self, primary_distinct_id: str, secondary_distinct_id: str) -> None:
-        """
-        Merge identities so both IDs represent the same user.
-        """
-        if not self.enabled or not self._client:
-            return
-        try:
-            # Use capture-based alias to be stable across client versions
-            self._client.capture(
-                event="$create_alias",
-                distinct_id=primary_distinct_id,
-                properties={
-                    "alias": secondary_distinct_id,
-                    "distinct_id": primary_distinct_id,
-                },
-            )
-        except Exception:
-            pass
-
-    def group_identify(
-        self,
-        group_type: str,
-        group_key: str,
-        properties: dict[str, Any] | None = None,
-    ) -> None:
-        if not self.enabled or not self._client:
-            return
-        try:
-            if hasattr(self._client, "group_identify"):
-                # Newer client API
-                self._client.group_identify(
-                    group_type=group_type,
-                    group_key=group_key,
-                    properties=properties or {},
-                )
-            else:
-                # Fallback using capture semantics
-                self._client.capture(
-                    event="$groupidentify",
-                    distinct_id=f"group::{group_type}:{group_key}",
-                    properties={
-                        "$group_type": group_type,
-                        "$group_key": group_key,
-                        "$group_set": properties or {},
-                    },
-                )
-        except Exception:
-            pass
-
     def flush(self) -> None:
         if not self.enabled or not self._client:
             return

@@ -135,7 +135,7 @@ class RAGQueryService:
     ) -> list[dict[str, Any]]:
         """Filter results by similarity threshold and prepare for prompting."""
         filtered = []
-        for doc, meta, dist in zip(documents, metadatas, distances):
+        for doc, meta, dist in zip(documents, metadatas, distances, strict=False):
             # ChromaDB uses L2 distance; lower is better
             # Typical good matches are < 0.7
             if dist <= self.similarity_threshold:

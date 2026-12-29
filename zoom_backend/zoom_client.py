@@ -15,6 +15,9 @@ _API = "https://api.zoom.us/v2"
 # Seconds without any data, not for the whole download.
 DOWNLOAD_TIMEOUT = 60.0
 
+# Long enough for several large files, and as long as the OAuth token itself lives.
+DOWNLOAD_TOKEN_SECONDS = 3600
+
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
@@ -48,7 +51,10 @@ async def fetch_recording(access_token: str, meeting_uuid: str) -> dict[str, Any
         response = await client.get(
             f"{_API}/meetings/{_double_encode_uuid(meeting_uuid)}/recordings",
             headers=_bearer(access_token),
-            params={"include_fields": "download_access_token", "ttl": "60"},
+            params={
+                "include_fields": "download_access_token",
+                "ttl": str(DOWNLOAD_TOKEN_SECONDS),
+            },
         )
         response.raise_for_status()
         recording = response.json()

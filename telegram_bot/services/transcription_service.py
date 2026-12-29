@@ -81,20 +81,25 @@ class TranscriptionService:
         return channel["alternatives"][0]
 
     async def transcribe_audio(self, file_path: str) -> str | None:
-        """Return the transcript with speaker labels, or None if transcription failed."""
+        """Return the transcript with speaker labels, or None if there is none."""
         transcript, _ = await self.transcribe_with_segments(file_path)
-        return transcript
+        return transcript or None
 
     async def transcribe_with_segments(
         self, file_path: str
     ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Return the transcript and its {start, end, speaker, text} segments."""
+        """Return the transcript and its {start, end, speaker, text} segments.
+
+        The transcript is None after a failure and empty without speech.
+        """
         try:
             alternative = await self._transcribe(file_path)
             transcript = _format_transcript(
                 alternative, get_settings().enable_diarization
             )
-            return transcript or None, _extract_segments(alternative)
+            if alternative.get("words") and not transcript:
+                raise ValueError("Deepgram returned speech without a transcript")
+            return transcript, _extract_segments(alternative)
         except Exception:
             logger.exception("Transcription failed")
             return None, []

@@ -47,6 +47,9 @@ class Servers:
         self.failing = set()
         self.audio_status = 200
         self.api_down = False
+        self.files = {"/rec/names.vtt": VTT}
+        self.participants = []
+        self.early_recordings = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.telegram.org":
@@ -59,10 +62,14 @@ class Servers:
             raise httpx.ConnectTimeout("timed out", request=request)
         if request.url.path == "/rec/audio":
             return httpx.Response(self.audio_status, content=b"audio")
-        if request.url.path == "/rec/names.vtt":
-            return httpx.Response(200, text=VTT)
+        if request.url.path in self.files:
+            return httpx.Response(200, text=self.files[request.url.path])
+        if request.url.path.endswith("/recordings") and self.early_recordings:
+            return httpx.Response(200, json=self.early_recordings.pop(0))
         if request.url.path.endswith("/recordings"):
             return httpx.Response(200, json=RECORDING)
+        if request.url.path.endswith("/participants"):
+            return httpx.Response(200, json={"participants": self.participants})
         return httpx.Response(404)
 
     @property
@@ -245,3 +252,293 @@ def test_subtitles_are_never_sent_as_audio(post_event, servers):
 
     post_event("recording.completed")
     assert servers.methods == ["sendAudio", "sendDocument", "sendMessage"]
+
+
+def _part(name, start, end):
+    """Zoom's audio and transcript files of one part."""
+    times = {"recording_start": f"{DAY}{start}Z", "recording_end": f"{DAY}{end}Z"}
+    url = f"https://zoom.us/rec/{name}"
+    return [
+        {"id": name, "recording_type": "audio_only", "download_url": url, **times},
+        {"file_type": "TRANSCRIPT", "download_url": f"{url}.vtt", **times},
+    ]
+
+
+DAY = "2026-02-05T"
+PARTS = _part("second", "10:15:00", "10:25:00") + _part("first", "10:00:00", "10:10:00")
+
+
+@pytest.fixture
+def two_parts(post_event, servers):
+    """A recording that was stopped and restarted, with the later part listed first."""
+    from zoom_backend import app as backend
+
+    results = {
+        "first": ("Speaker 0: Morning\n\nSpeaker 1: Hi", _segments(0, 1)),
+        "second": ("Speaker 0: Back again\n\nSpeaker 1: Yes", _segments(0, 1)),
+    }
+    servers.files = {
+        "/rec/first": "first",
+        "/rec/second": "second",
+        "/rec/first.vtt": _vtt("Alice", "Bob"),
+        "/rec/second.vtt": _vtt("Bob", "Alice"),
+    }
+
+    async def transcribe(path):
+        with open(path) as audio:
+            return results[audio.read()]
+
+    with (
+        patch.dict(RECORDING, recording_files=PARTS),
+        patch.object(
+            backend.TranscriptionService,
+            "transcribe_with_segments",
+            side_effect=transcribe,
+        ),
+        patch("asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        servers.sleep = sleep
+        yield results
+
+
+def _segments(*speakers):
+    return [
+        {"start": 5.0 * i, "end": 5.0 * i + 5, "speaker": speaker, "text": "x"}
+        for i, speaker in enumerate(speakers)
+    ]
+
+
+def _vtt(*names):
+    cues = [
+        f"00:00:{5 * i:02}.000 --> 00:00:{5 * i + 5:02}.000\n{name}: x\n"
+        for i, name in enumerate(names)
+    ]
+    return "\n".join(["WEBVTT\n", *cues])
+
+
+def _document(servers):
+    [body] = [body for method, body in servers.sent if method == "sendDocument"]
+    text = body.split("Recording Date: February 05, 2026 at 10:00\n\n")[1]
+    return text.split("\r\n--")[0]
+
+
+def test_restarted_recording_gives_one_transcript(
+    two_parts, post_event, servers, temp_dir
+):
+    post_event("recording.completed")
+    post_event("recording.transcript_completed")
+
+    assert servers.methods == ["sendAudio", "sendAudio", "sendDocument", "sendMessage"]
+    for number, name in enumerate(["first", "second"], 1):
+        audio = servers.sent[number - 1][1]
+        assert f"Part {number} of 2" in audio
+        assert f"\r\n\r\n{name}\r\n" in audio
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    servers.sleep.assert_not_awaited()
+    assert list(temp_dir.iterdir()) == []
+
+
+def test_unnamed_speakers_of_two_parts_are_not_mixed_up(two_parts, post_event, servers):
+    servers.files = {"/rec/first": "first", "/rec/second": "second"}
+    post_event("recording.completed")
+    assert _document(servers) == (
+        "Speaker 0: Morning\n\nSpeaker 1: Hi\n\nSpeaker 2: Back again\n\nSpeaker 3: Yes"
+    )
+    # Both parts wait for Zoom's transcripts together: 5 pauses, not 10.
+    assert servers.sleep.await_count == 5
+
+
+def test_participants_do_not_name_speakers_of_a_restarted_recording(
+    two_parts, post_event, servers
+):
+    del servers.files["/rec/first.vtt"], servers.files["/rec/second.vtt"]
+    servers.participants = [{"name": "Alice"}, {"name": "Bob"}, {"name": "Carol"}]
+    post_event("recording.completed")
+    assert _document(servers).startswith("Speaker 0: Morning\n\nSpeaker 1: Hi")
+
+
+def test_participants_name_speakers_of_one_part(two_parts, post_event, servers):
+    servers.participants = [{"name": "Alice"}, {"name": "Bob"}]
+    audio = _part("first", "10:00:00", "10:10:00")[:1]
+    with patch.dict(RECORDING, recording_files=audio):
+        post_event("recording.completed")
+    assert _document(servers) == "Alice: Morning\n\nBob: Hi"
+
+
+def test_download_token_outlives_a_slow_download(two_parts, post_event, servers):
+    now, reply = 0.0, servers.__class__.__call__
+
+    def zoom(self, request):
+        nonlocal now
+        path = request.url.path
+        if path.endswith("/recordings"):
+            expires = now + int(request.url.params.get("ttl", 0))
+            token = {"download_access_token": f"until {expires}"}
+            return httpx.Response(200, json={**RECORDING, **token})
+        if path in ("/rec/first", "/rec/second"):
+            token = request.headers.get("authorization", "").split()[-1]
+            if float(token or 0) < now:
+                return httpx.Response(401)
+            now += 300
+        return reply(self, request)
+
+    with patch.object(Servers, "__call__", zoom):
+        post_event("recording.completed")
+    assert "Alice: Yes" in _document(servers)
+
+
+@pytest.mark.parametrize("ready", ["first", "second"])
+def test_one_missing_zoom_transcript_does_not_name_the_other_part(
+    two_parts, post_event, servers, ready
+):
+    other = {"first": "second", "second": "first"}[ready]
+    del servers.files[f"/rec/{other}.vtt"]
+    post_event("recording.completed")
+    named = {
+        "first": "Alice: Morning\n\nBob: Hi\n\nSpeaker 2: Back again\n\nSpeaker 3: Yes",
+        "second": "Speaker 0: Morning\n\nSpeaker 1: Hi\n\nBob: Back again\n\nAlice: Yes",
+    }
+    assert _document(servers) == named[ready]
+
+
+def test_failed_part_sends_no_transcript_until_a_retry(two_parts, post_event, servers):
+    working, two_parts["second"] = two_parts["second"], (None, [])
+    post_event("recording.completed")
+    assert "sendDocument" not in servers.methods
+    assert "Could+not+create+transcript" in servers.sent[-1][1]
+
+    two_parts["second"] = working
+    post_event("recording.transcript_completed")
+    assert "Alice: Yes" in _document(servers)
+    # The audio of both parts arrived the first time.
+    assert servers.methods.count("sendAudio") == 2
+
+
+def test_failed_part_download_sends_nothing(two_parts, post_event, servers):
+    del servers.files["/rec/second"]
+    post_event("recording.completed")
+    assert servers.methods == ["sendMessage"]
+
+
+@pytest.mark.parametrize("silent", ["first", "second"])
+def test_silent_part_does_not_block_the_other(two_parts, post_event, servers, silent):
+    two_parts[silent] = ("", [])
+    post_event("recording.completed")
+    spoken = {
+        "first": "Bob: Back again\n\nAlice: Yes",
+        "second": "Alice: Morning\n\nBob: Hi",
+    }
+    assert _document(servers) == spoken[silent]
+
+
+def test_silent_part_without_zoom_transcript_causes_no_wait(
+    two_parts, post_event, servers
+):
+    two_parts["second"] = ("", [])
+    del servers.files["/rec/second.vtt"]
+    post_event("recording.completed")
+    servers.sleep.assert_not_awaited()
+
+
+def test_one_zoom_transcript_can_name_both_parts(two_parts, post_event, servers):
+    audio = [file for file in PARTS if "file_type" not in file]
+    whole = _part("whole", "10:00:00", "10:25:00")[1]
+    # The second part starts 15 minutes after the first.
+    second = _vtt("Bob", "Alice").removeprefix("WEBVTT\n").replace("00:00:", "00:15:")
+    servers.files["/rec/whole.vtt"] = _vtt("Alice", "Bob") + second
+    with patch.dict(RECORDING, recording_files=[*audio, whole]):
+        post_event("recording.completed")
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+
+
+def test_unsent_audio_parts_are_named(two_parts, post_event, servers):
+    servers.failing = {"sendAudio"}
+    post_event("recording.completed")
+    assert "audio file (part 1, 2) could not be sent" in servers.sent[0][1]
+
+
+def test_retry_sends_only_the_audio_that_did_not_arrive(two_parts, post_event, servers):
+    working, two_parts["second"] = two_parts["second"], (None, [])
+    servers.failing = {"sendAudio"}
+    post_event("recording.completed")
+    servers.failing = set()
+    post_event("recording.transcript_completed")
+    two_parts["second"] = working
+    post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 2
+    assert "could not be sent" not in servers.sent[-2][1]
+
+
+@pytest.mark.parametrize("refreshed", ["both", "second"])
+def test_part_published_during_processing_is_included(
+    two_parts, post_event, servers, refreshed
+):
+    only_first = [file for file in PARTS if file.get("id") == "first"]
+
+    async def publish(_):
+        # The refreshed list can also lack the part that is already known.
+        transcripts = [file for file in PARTS if "id" not in file]
+        second = [file for file in PARTS if file.get("id") == "second"]
+        RECORDING["recording_files"] = (
+            PARTS if refreshed == "both" else second + transcripts
+        )
+
+    servers.sleep.side_effect = publish
+    with patch.dict(RECORDING, recording_files=only_first):
+        post_event("recording.completed")
+    assert _document(servers) == (
+        "Alice: Morning\n\nBob: Hi\n\nBob: Back again\n\nAlice: Yes"
+    )
+    assert servers.methods.count("sendAudio") == 2
+
+
+def test_two_people_with_one_name_are_not_matched_across_parts(
+    two_parts, post_event, servers
+):
+    servers.files["/rec/first.vtt"] = _vtt("Sam", "Sam")
+    servers.files["/rec/second.vtt"] = _vtt("Sam", "Alice")
+    post_event("recording.completed")
+    assert _document(servers) == (
+        "Sam (1): Morning\n\nSam (2): Hi\n\nSam (3): Back again\n\nAlice: Yes"
+    )
+
+
+def test_part_named_only_by_the_webhook_is_included(two_parts, post_event, servers):
+    only_first = [file for file in PARTS if "first" in file["download_url"]]
+    servers.early_recordings = [{**RECORDING, "recording_files": only_first}]
+    post_event("recording.completed")
+    assert "Morning" in _document(servers) and "Back again" in _document(servers)
+
+
+def test_shared_zoom_transcript_does_not_name_a_part_from_its_neighbour(
+    two_parts, post_event, servers
+):
+    audio = [
+        *_part("first", "10:00:00", "10:10:00")[:1],
+        *_part("second", "10:10:05", "10:20:00")[:1],
+    ]
+    whole = _part("whole", "10:00:00", "10:20:00")[1]
+    late = _vtt("Alice", "Bob").replace("00:00:", "00:09:").replace("09:0", "09:5")
+    servers.files["/rec/whole.vtt"] = late
+    with patch.dict(RECORDING, recording_files=[*audio, whole]):
+        post_event("recording.completed")
+    assert "Speaker 2: Back again\n\nSpeaker 3: Yes" in _document(servers)
+
+
+@pytest.mark.parametrize("retry_id", ["first", "first in another format"])
+def test_retry_of_one_part_does_not_send_its_audio_again(
+    two_parts, post_event, servers, retry_id
+):
+    audio, transcript = _part("first", "10:00:00", "10:10:00")
+    servers.failing = {"sendDocument"}
+    with patch.dict(RECORDING, recording_files=[audio, transcript]):
+        post_event("recording.completed")
+        servers.failing = set()
+        RECORDING["recording_files"] = [{**audio, "id": retry_id}, transcript]
+        post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 1
+    assert _document(servers) == "Alice: Morning\n\nBob: Hi"

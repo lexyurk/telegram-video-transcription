@@ -8,6 +8,12 @@ import pytest
 from loguru import logger
 
 from zoom_backend import app as backend
+from zoom_backend.parts import (
+    Part,
+    find_part_transcript,
+    parse_zoom_time,
+    split_into_parts,
+)
 from zoom_backend.telegram_sender import send_message
 from zoom_backend.vtt import match_speaker_names
 from zoom_backend.zoom_client import download_audio, fetch_recording
@@ -32,10 +38,11 @@ async def _names(recording, *refetched):
         patch.object(backend, "download_text", download),
         patch("asyncio.sleep", AsyncMock()),
     ):
-        names = await backend._names_from_zoom_transcript(
-            recording, {}, SEGMENTS, "access", "uuid"
+        part = Part({}, segments=SEGMENTS)
+        await backend._names_from_zoom_transcripts(
+            recording, [part], True, "access", "uuid"
         )
-    return names, download
+    return part.names, download
 
 
 @pytest.mark.asyncio
@@ -127,7 +134,7 @@ async def test_null_recording_metadata_is_an_error():
 
 @pytest.mark.parametrize("value", [1767348000, None, "", "soon"])
 def test_unreadable_start_time_is_ignored(value):
-    assert backend._parse_zoom_time(value) is None
+    assert parse_zoom_time(value) is None
 
 
 @pytest.mark.asyncio
@@ -176,3 +183,71 @@ async def test_metadata_is_requested_again_when_the_event_has_no_media():
     ):
         recording = await backend._load_recording("access", "uuid", webhook)
     assert recording["recording_files"] == [audio]
+
+
+def _file(name, kind, start, end=None):
+    day = "2026-02-05T"
+    return {
+        "id": name,
+        "recording_type": kind,
+        "recording_start": start and f"{day}{start}Z",
+        "recording_end": end and f"{day}{end}Z",
+    }
+
+
+A = _file("A", "audio_only", "10:00:00", "10:10:00")
+B = _file("B", "audio_only", "10:15:00", "10:25:00")
+VIDEO_A = _file("video A", "active_speaker", "10:00:00", "10:10:00")
+VIDEO_B = _file("video B", "active_speaker", "10:15:00", "10:25:00")
+UNTIMED = _file("untimed", "audio_only", None)
+
+
+@pytest.mark.parametrize(
+    "media, expected",
+    [
+        ([VIDEO_A, A], ["A"]),
+        ([VIDEO_A, _file("gallery", "gallery_view", "10:00:00")], ["video A"]),
+        ([B, VIDEO_B, VIDEO_A, A], ["A", "B"]),
+        ([VIDEO_B, VIDEO_A], ["video A", "video B"]),
+        # Zoom made no audio file for one part.
+        ([B, VIDEO_B, VIDEO_A], ["video A", "B"]),
+        # The formats of one part can differ by a moment.
+        ([A, _file("late video", "active_speaker", "10:00:01", "10:10:01")], ["A"]),
+        ([A, _file("next", "audio_only", "10:10:00", "10:12:00")], ["A", "next"]),
+        ([A, _file("next", "gallery_view", "10:10:00", "10:12:00")], ["A", "next"]),
+        ([_file("next", "audio_only", "10:10:00"), VIDEO_A], ["video A", "next"]),
+        ([A, dict(A, id="copy")], ["A"]),
+        # Parts that follow each other can overlap by a moment.
+        ([A, _file("next", "gallery_view", "10:09:59", "10:12:00")], ["A", "next"]),
+        ([UNTIMED, B, A], ["A", "B", "untimed"]),
+        ([dict(A, status="processing"), VIDEO_A], ["video A"]),
+        # Without times, only audio files are known to be separate parts.
+        ([B, UNTIMED, VIDEO_A], ["B", "untimed"]),
+        ([_file("v1", "gallery_view", None), VIDEO_A], ["v1"]),
+    ],
+)
+def test_each_part_of_a_recording_is_used_once_in_order(media, expected):
+    assert [part.file["id"] for part in split_into_parts(media)] == expected
+
+
+def test_transcript_of_the_whole_meeting_names_the_right_part():
+    whole = dict(_file("vtt", None, "10:00:00", "10:25:00"), file_type="TRANSCRIPT")
+    assert find_part_transcript(Part(B), [whole]) == (whole, 900.0)
+    first = dict(whole, recording_end="2026-02-05T10:15:01Z")
+    assert find_part_transcript(Part(B), [first]) == (None, 0.0)
+
+
+def test_transcript_with_the_same_start_wins_over_one_that_ends_late():
+    late = dict(_file("vtt A", None, "10:00:00", "10:15:01"), file_type="TRANSCRIPT")
+    own = dict(_file("vtt B", None, "10:15:00", "10:25:00"), file_type="TRANSCRIPT")
+    assert find_part_transcript(Part(B), [late, own]) == (own, 0.0)
+
+
+def test_part_uses_only_names_spoken_during_it():
+    times = {"before": 890, "first": 899, "last": 1499, "after": 1501}
+    cues = [{"start": t, "end": t + 5, "name": name} for name, t in times.items()]
+    own = Part(B).own_cues(cues, 900.0)
+    assert [(cue["name"], cue["start"]) for cue in own] == [
+        ("first", -1),
+        ("last", 599),
+    ]

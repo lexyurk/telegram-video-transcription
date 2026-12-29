@@ -115,12 +115,12 @@ async def test_telegram_failures_are_raised_and_logged_without_the_token(handler
 
 
 @pytest.mark.asyncio
-async def test_empty_file_list_from_zoom_replaces_the_webhook_files():
+async def test_empty_file_list_from_zoom_keeps_the_webhook_files():
     webhook = {"recording_files": [VTT_FILE], "topic": "", "start_time": ""}
     fetched = {"recording_files": []}
     with patch.object(backend, "fetch_recording", AsyncMock(return_value=fetched)):
         recording = await backend._load_recording("access", "uuid", webhook)
-    assert recording["recording_files"] == []
+    assert recording["recording_files"] == [VTT_FILE]
 
 
 @pytest.mark.asyncio

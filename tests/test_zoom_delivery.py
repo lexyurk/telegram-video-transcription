@@ -542,3 +542,74 @@ def test_retry_of_one_part_does_not_send_its_audio_again(
         post_event("recording.transcript_completed")
     assert servers.methods.count("sendAudio") == 1
     assert _document(servers) == "Alice: Morning\n\nBob: Hi"
+
+
+@pytest.mark.parametrize(
+    "event, first_answer, later_answers",
+    [
+        # A small letter is the same file without its start time.
+        ("a", "a", "AB"),
+        ("A", "a", "AB"),
+        ("a", "A", "BA"),
+        ("A", "A", "Ab"),
+        ("Ab", "A", "AB"),
+        ("Ab", "A", "A"),
+        ("AB", "A", "A"),
+        ("A", "B", "AB"),
+        ("AB", "ba", "ba"),
+        # Zoom's API can list nothing yet.
+        ("AB", "", "AB"),
+        ("AB", "", ""),
+    ],
+)
+def test_parts_survive_incomplete_answers_from_zoom(
+    two_parts, post_event, servers, event, first_answer, later_answers
+):
+    def files(letters):
+        for letter in letters:
+            name = {"A": "first", "B": "second"}[letter.upper()]
+            file = next(f for f in PARTS if f.get("id") == name)
+            yield file if letter.isupper() else {**file, "recording_start": ""}
+
+    answers = [first_answer] + [later_answers] * 20
+    servers.early_recordings = [
+        {**RECORDING, "recording_files": list(files(answer))} for answer in answers
+    ]
+    with patch.dict(RECORDING, recording_files=list(files(event))):
+        post_event("recording.completed")
+    assert servers.methods.count("sendAudio") == 2
+    text = _document(servers)
+    assert text.count("Morning") == text.count("Back again") == 1
+    assert text.index("Morning") < text.index("Back again")
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        ("10:00:00Z", "10:10:00Z"),
+        ("10:00:01Z", "10:10:01Z"),
+        ("10:00:00+00:00", "10:10:00+00:00"),
+    ],
+)
+def test_retry_in_another_format_does_not_send_the_audio_again(
+    two_parts, post_event, servers, start, end
+):
+    audio, transcript = _part("first", "10:00:00", "10:10:00")
+    video = {
+        "id": "video",
+        "file_type": "MP4",
+        "recording_type": "active_speaker",
+        "recording_start": DAY + start,
+        "recording_end": DAY + end,
+        "download_url": "https://zoom.us/rec/video",
+    }
+    servers.files["/rec/video"] = "first"
+    unfinished = {**audio, "status": "processing"}
+    servers.failing = {"sendDocument"}
+    with patch.dict(RECORDING, recording_files=[unfinished, video, transcript]):
+        post_event("recording.completed")
+        servers.failing = set()
+        RECORDING["recording_files"] = [audio, video, transcript]
+        post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 1
+    assert _document(servers) == "Alice: Morning\n\nBob: Hi"

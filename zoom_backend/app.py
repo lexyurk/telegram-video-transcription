@@ -31,8 +31,8 @@ from zoom_backend.db import (
     get_chat_id_for_zoom_user,
     get_conn,
     get_connection_by_zoom_user_id,
+    get_sent_audio,
     get_telegram_user_id_for_zoom_user,
-    is_audio_sent,
     is_delivered,
     mark_audio_sent,
     mark_delivered,
@@ -43,9 +43,10 @@ from zoom_backend.db import (
 from zoom_backend.parts import (
     Part,
     find_part_transcript,
+    is_same_recording,
     label_names,
+    merge_files,
     parse_zoom_time,
-    recording_start,
     split_into_parts,
 )
 from zoom_backend.telegram_sender import (
@@ -313,13 +314,12 @@ def _offset_hint(
 
 
 def _merge(recording: dict[str, Any], newer: dict[str, Any]) -> None:
-    """Update recording metadata, keeping values the newer response lacks.
-
-    An empty file list is an answer, not a gap: it replaces the older list.
-    """
-    recording.update(
-        {k: v for k, v in newer.items() if v or (k == "recording_files" and v == [])}
+    """Update recording metadata, keeping values and files the newer response lacks."""
+    files = merge_files(
+        recording.get("recording_files") or [], newer.get("recording_files") or []
     )
+    recording.update({k: v for k, v in newer.items() if v})
+    recording["recording_files"] = files
 
 
 async def _match_names(
@@ -414,10 +414,6 @@ def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _timed_media(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [f for f in _media_files({"recording_files": files}) if recording_start(f)]
-
-
 async def _transcribe(parts: list[Part]) -> bool:
     """Transcribe all parts. Return False if one failed or nobody speaks in any."""
     service, next_speaker = TranscriptionService(), 0
@@ -439,12 +435,6 @@ async def _load_recording(
     for _ in range(2):
         try:
             _merge(recording, await fetch_recording(access_token, meeting_uuid))
-            if recording.get("recording_files"):
-                # Zoom's list can lack a part that the webhook already named.
-                recording["recording_files"] = [
-                    *recording["recording_files"],
-                    *_timed_media(fallback["recording_files"]),
-                ]
             return recording
         except (httpx.HTTPError, ValueError) as e:
             body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
@@ -520,13 +510,12 @@ async def process_recording(
             caption = (
                 f"✅ Zoom recording processed\nTopic: {topic}\nStart: {start_time}"
             )
+            with get_conn(get_settings().zoom_db_path) as conn:
+                sent = get_sent_audio(conn, meeting_uuid)
             unsent = []
             for number, part in enumerate(parts, 1):
-                # Another format of the same part has another ID, but the same start.
-                audio_id = part.file.get("recording_start") or part.file.get("id")
-                with get_conn(get_settings().zoom_db_path) as conn:
-                    if audio_id and is_audio_sent(conn, meeting_uuid, audio_id):
-                        continue
+                if any(is_same_recording(part.file, file) for file in sent):
+                    continue
                 position = f"\nPart {number} of {len(parts)}" if len(parts) > 1 else ""
                 try:
                     await send_telegram_audio(chat_id, part.path, caption + position)
@@ -535,9 +524,8 @@ async def process_recording(
                     logger.warning("Failed to send Zoom audio: {}", e)
                     unsent.append(str(number))
                     continue
-                if audio_id:
-                    with get_conn(get_settings().zoom_db_path) as conn:
-                        mark_audio_sent(conn, meeting_uuid, audio_id)
+                with get_conn(get_settings().zoom_db_path) as conn:
+                    mark_audio_sent(conn, meeting_uuid, part.file)
             audio_note = ""
             if unsent:
                 which = f" (part {', '.join(unsent)})" if len(parts) > 1 else ""
@@ -559,17 +547,13 @@ async def process_recording(
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
-            # Files without a start cannot be told apart, so they could restart forever.
-            known = _timed_media(
-                recording["recording_files"] + [part.file for part in parts]
-            )
-            if len(split_into_parts(known)) > len(parts):
+            if len(split_into_parts(_media_files(recording))) > len(parts):
                 logger.info("Zoom published another part of {}", meeting_uuid)
                 await process_recording(
                     meeting_uuid,
                     zoom_user_id,
                     chat_id,
-                    known,
+                    recording["recording_files"],
                     topic,
                     start_time,
                     telegram_user_id,

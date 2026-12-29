@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -165,22 +166,30 @@ def is_delivered(conn: sqlite3.Connection, zoom_meeting_uuid: str) -> bool:
     return cur.fetchone() is not None
 
 
-def _audio_key(zoom_meeting_uuid: str, audio_id: str) -> str:
-    # Meeting UUIDs have no spaces, so this is never the key of a whole meeting.
-    return f"{zoom_meeting_uuid} audio {audio_id}"
+def _audio_prefix(zoom_meeting_uuid: str) -> str:
+    # Meeting UUIDs have no spaces, so this never starts the key of a whole meeting.
+    return f"{zoom_meeting_uuid} audio "
 
 
 def mark_audio_sent(
-    conn: sqlite3.Connection, zoom_meeting_uuid: str, audio_id: str
+    conn: sqlite3.Connection, zoom_meeting_uuid: str, file: dict[str, Any]
 ) -> None:
     """Remember a sent audio file, so that a retry does not send it again."""
-    mark_delivered(conn, _audio_key(zoom_meeting_uuid, audio_id))
+    identity = {k: file.get(k) for k in ("id", "recording_start", "recording_end")}
+    mark_delivered(conn, _audio_prefix(zoom_meeting_uuid) + json.dumps(identity))
 
 
-def is_audio_sent(
-    conn: sqlite3.Connection, zoom_meeting_uuid: str, audio_id: str
-) -> bool:
-    return is_delivered(conn, _audio_key(zoom_meeting_uuid, audio_id))
+def get_sent_audio(
+    conn: sqlite3.Connection, zoom_meeting_uuid: str
+) -> list[dict[str, Any]]:
+    """Return the ID, start and end of each audio file sent for a meeting."""
+    prefix = _audio_prefix(zoom_meeting_uuid)
+    rows = conn.execute(
+        "SELECT substr(zoom_meeting_uuid, length(?1) + 1) FROM delivered_meetings "
+        "WHERE substr(zoom_meeting_uuid, 1, length(?1)) = ?1",
+        (prefix,),
+    )
+    return [json.loads(row[0]) for row in rows]
 
 
 def get_connection_by_telegram_user_id(

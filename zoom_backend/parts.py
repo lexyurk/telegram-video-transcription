@@ -85,12 +85,40 @@ def _same_time(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return a_start == b_start or shared > min(a_end - a_start, b_end - b_start) / 2
 
 
+def _is_same_file(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    key = "id" if a.get("id") and b.get("id") else "download_url"
+    return bool(a.get(key)) and a.get(key) == b.get(key)
+
+
+def is_same_recording(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Tell if two files are one file, or two formats of the same part."""
+    return _is_same_file(a, b) or _same_time(a, b)
+
+
+def merge_files(
+    known: list[dict[str, Any]], newer: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Update a list of files. Zoom's answers can lack files or details for a while."""
+    if not newer:
+        return known
+    merged = [dict(file) for file in newer]
+    for old in known:
+        match = next((file for file in merged if _is_same_file(file, old)), None)
+        if match is not None:
+            match.update({k: v for k, v in old.items() if not match.get(k)})
+        elif old.get("id") or recording_start(old):
+            merged.append(old)
+    return merged
+
+
 def _is_audio(file: dict[str, Any]) -> bool:
     return file.get("recording_type") == "audio_only"
 
 
 def _is_another_part(file: dict[str, Any], part: dict[str, Any]) -> bool:
     """Tell if a file is a different part, not another format of the same one."""
+    if _is_same_file(file, part):
+        return False
     if _is_audio(file) and _is_audio(part):
         return recording_start(file) is None or recording_start(
             file

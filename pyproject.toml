@@ -22,7 +22,6 @@ dependencies = [
     "loguru>=0.7.2",
     "telethon>=1.40.0",
     "matplotlib>=3.8.0",
-    "graphviz>=0.20.0",
     "networkx>=3.2.0",
     "seaborn>=0.13.0",
     "scipy>=1.11.0",
@@ -33,34 +32,6 @@ dependencies = [
     "chromadb>=0.4.0",
     "numpy>=1.20.0,<2.0",
 ]
-
-[project.optional-dependencies]
-dev = [
-    "black>=23.12.0",
-    "ruff>=0.1.8",
-    "mypy>=1.8.0",
-    "pytest>=7.4.3",
-    "pytest-asyncio>=0.21.1",
-    "types-aiofiles>=23.2.0.20240106",
-]
-
-[tool.black]
-line-length = 88
-target-version = ['py311']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-  # directories
-  \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | build
-  | dist
-)/
-'''
 
 [tool.ruff]
 target-version = "py311"
@@ -77,7 +48,7 @@ select = [
     "UP", # pyupgrade
 ]
 ignore = [
-    "E501",  # line too long, handled by black
+    "E501",  # line too long, handled by ruff format
     "B008",  # do not perform function calls in argument defaults
     "C901",  # too complex
 ]
@@ -85,22 +56,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 
-[tool.mypy]
-python_version = "3.11"
-check_untyped_defs = true
-disallow_any_generics = true
-disallow_incomplete_defs = true
-disallow_untyped_decorators = true
-disallow_untyped_defs = true
-ignore_missing_imports = true
-no_implicit_optional = true
-show_error_codes = true
-strict_equality = true
-warn_redundant_casts = true
-warn_return_any = true
-warn_unreachable = true
-warn_unused_configs = true
-warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -111,9 +66,11 @@ python_functions = ["test_*"]
 addopts = "-v"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/telegram_bot"]
+packages = ["telegram_bot", "zoom_backend"]
 
 [dependency-groups]
 dev = [
+    "pytest>=7.4.3",
     "pytest-asyncio>=1.0.0",
+    "ruff>=0.1.8",
 ]

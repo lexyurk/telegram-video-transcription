@@ -11,14 +11,9 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     ffmpeg \
     curl \
-    graphviz \
-    graphviz-dev \
     fonts-dejavu-core \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
-
-# Python dependencies for visualization (matplotlib, networkx, etc.)
-# No Node.js, Chrome, or Puppeteer needed - pure Python approach
 
 # Install uv
 RUN pip install --no-cache-dir uv==0.13.13
@@ -50,4 +45,4 @@ USER app
 EXPOSE 8080
 
 # Run the bot
-CMD ["uv", "run", "--no-sync", "python", "main.py"] 
+CMD ["uv", "run", "--no-sync", "python", "main.py"]

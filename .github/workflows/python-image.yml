@@ -33,6 +33,16 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install uv==0.13.13
+      - run: uv lock --check
+      - run: uv run --only-group dev ruff check .
+      - run: uv run --only-group dev ruff format --check .
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20

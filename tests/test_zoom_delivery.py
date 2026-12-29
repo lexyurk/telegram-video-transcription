@@ -118,7 +118,11 @@ def post_event(tmp_path, temp_dir, monkeypatch, servers):
 
     def post(event: str) -> None:
         body = json.dumps(
-            {"event": event, "payload": {"object": {**RECORDING, "host_id": "host"}}}
+            {
+                "event": event,
+                "payload": {"object": {**RECORDING, "host_id": "host"}},
+                "download_token": "webhook",
+            }
         )
         timestamp = str(int(time.time()))
         digest = hmac.new(
@@ -191,7 +195,7 @@ async def test_event_during_processing_takes_over_only_after_a_failure(
 
     runs = []
 
-    async def process(meeting_uuid):
+    async def process(meeting_uuid, *_):
         runs.append(meeting_uuid)
         await asyncio.sleep(0)
         if len(runs) > 1 or first_delivers:
@@ -199,7 +203,9 @@ async def test_event_during_processing_takes_over_only_after_a_failure(
                 mark_delivered(conn, meeting_uuid)
 
     with patch.object(backend, "process_recording", process):
-        await asyncio.gather(*(backend.deliver_recording("m") for _ in range(3)))
+        await asyncio.gather(
+            *(backend.deliver_recording("m", "host", 1, []) for _ in range(3))
+        )
     assert len(runs) == (1 if first_delivers else 2)
 
 
@@ -648,3 +654,99 @@ def test_retry_with_an_untimed_format_does_not_send_the_audio_again(
         post_event("recording.transcript_completed")
     assert servers.methods.count("sendAudio") == 1
     assert "Morning" in _document(servers)
+
+
+def test_retry_uses_another_format_when_the_first_was_deleted(
+    two_parts, post_event, servers
+):
+    audio, transcript = _part("first", "10:00:00", "10:10:00")
+    url = "https://zoom.us/rec/video"
+    video = {**audio, "id": "v", "recording_type": "gallery_view", "download_url": url}
+    servers.files["/rec/video"] = "first"
+    servers.failing = {"sendDocument"}
+    with patch.dict(RECORDING, recording_files=[audio, video, transcript]):
+        post_event("recording.completed")
+        servers.failing = set()
+        del servers.files["/rec/first"]
+        RECORDING["recording_files"] = [video, transcript]
+        post_event("recording.transcript_completed")
+    assert servers.methods.count("sendAudio") == 1
+    assert _document(servers) == "Alice: Morning\n\nBob: Hi"
+
+
+@pytest.mark.parametrize("api_down", [True, False])
+def test_links_from_the_webhook_use_its_token(two_parts, post_event, servers, api_down):
+    servers.api_down = api_down
+    servers.early_recordings = [{"recording_files": PARTS[2:]}] * 9
+    reply = Servers.__call__
+
+    def zoom(self, request):
+        token = request.headers.get("authorization")
+        if request.url.path.startswith("/rec/second") and token != "Bearer webhook":
+            return httpx.Response(401)
+        return reply(self, request)
+
+    with patch.object(Servers, "__call__", zoom):
+        post_event("recording.completed")
+    assert _document(servers).endswith("Bob: Back again\n\nAlice: Yes")
+
+
+@pytest.mark.parametrize("known_from", ["event", "refresh"])
+def test_failed_login_does_not_forget_a_part(
+    two_parts, post_event, servers, known_from
+):
+    from zoom_backend import app as backend
+
+    only_first = [file for file in PARTS if file.get("id") == "first"]
+    failure = httpx.ConnectTimeout("slow")
+    logins = [failure, "at"] if known_from == "event" else ["at", failure, "at"]
+    servers.early_recordings = [{**RECORDING, "recording_files": only_first}]
+
+    async def publish(_):
+        RECORDING["recording_files"] = PARTS
+
+    servers.sleep.side_effect = publish
+    with patch.object(backend, "_get_access_token", AsyncMock(side_effect=logins)):
+        if known_from == "event":
+            with pytest.raises(httpx.ConnectTimeout):
+                post_event("recording.completed")
+        else:
+            with patch.dict(RECORDING, recording_files=only_first):
+                post_event("recording.completed")
+        assert "sendDocument" not in servers.methods
+        servers.sleep.side_effect = None
+        with patch.dict(RECORDING, recording_files=only_first):
+            post_event("recording.transcript_completed")
+    assert "Morning" in _document(servers) and "Back again" in _document(servers)
+
+
+@pytest.mark.asyncio
+async def test_running_event_includes_a_part_named_by_the_next_one(
+    two_parts, post_event, servers
+):
+    from zoom_backend import app as backend
+
+    first = [file for file in PARTS if "first" in file["download_url"]]
+    started, transcribe = asyncio.Event(), backend.TranscriptionService
+    original = transcribe.transcribe_with_segments.side_effect
+
+    async def slow(path):
+        started.set()
+        await second_queued.wait()
+        return await original(path)
+
+    second_queued = asyncio.Event()
+    with (
+        patch.dict(RECORDING, recording_files=first),
+        patch.object(transcribe, "transcribe_with_segments", side_effect=slow),
+    ):
+        run = asyncio.create_task(backend.deliver_recording("m", "host", 1, first))
+        await started.wait()
+        queued = asyncio.create_task(backend.deliver_recording("m", "host", 1, PARTS))
+        # Let the second event arrive and wait for the first.
+        await asyncio.wait([queued], timeout=0.05)
+        second_queued.set()
+        await asyncio.gather(run, queued)
+    assert servers.methods.count("sendDocument") == 1
+    assert servers.methods.count("sendAudio") == 2
+    assert backend._known_files == {}

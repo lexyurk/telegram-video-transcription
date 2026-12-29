@@ -250,7 +250,11 @@ async def zoom_webhook(request: Request, background_tasks: BackgroundTasks):
             meeting_uuid,
             zoom_user_id,
             int(chat_id),
-            obj.get("recording_files", []),
+            # This token is only for the links in this event.
+            [
+                {**file, "download_token": body.get("download_token")}
+                for file in obj.get("recording_files") or []
+            ],
             obj.get("topic"),
             obj.get("start_time"),
             telegram_user_id,  # Pass telegram_user_id to background task
@@ -325,6 +329,41 @@ def _merge(recording: dict[str, Any], newer: dict[str, Any]) -> None:
     recording["recording_files"] = files
 
 
+def _remember_files(meeting_uuid: str, files: list[dict[str, Any]]) -> list:
+    """Add files to those known for a meeting, and return all of them."""
+    known = merge_files(_known_files.get(meeting_uuid, []), files)
+    _known_files[meeting_uuid] = known
+    return known
+
+
+def _download_tokens(
+    recording: dict[str, Any], file: dict[str, Any], access_token: str
+) -> list[str]:
+    tokens = [
+        recording.get("download_access_token"),
+        access_token,
+        file.get("download_token"),
+    ]
+    return list(dict.fromkeys(token for token in tokens if token))
+
+
+async def _download_part(
+    recording: dict[str, Any], part: Part, access_token: str
+) -> None:
+    """Download the first format that works. A known file can be deleted since."""
+    error: Exception = RuntimeError("Zoom gave no link to the recording")
+    for file in part.formats:
+        for token in _download_tokens(recording, file, access_token):
+            try:
+                part.path = await download_audio(file["download_url"], token)
+                part.file = file
+                return
+            except (RuntimeError, KeyError, httpx.HTTPError, httpx.InvalidURL) as e:
+                logger.warning("Zoom file download failed: {}", type(e).__name__)
+                error = e
+    raise error
+
+
 async def _match_names(
     recording: dict[str, Any], part: Part, alone: bool, access_token: str
 ) -> dict[str, str] | None:
@@ -334,8 +373,9 @@ async def _match_names(
         file = pick_transcript_file(files)
     else:
         file, offset = find_part_transcript(part, files)
-    token = recording.get("download_access_token") or access_token
-    text = await download_text(file.get("download_url", ""), token) if file else None
+    text = None
+    for token in _download_tokens(recording, file, access_token) if file else []:
+        text = text or await download_text(file.get("download_url", ""), token)
     cues = parse_vtt(text) if text else []
     if not cues:
         return None
@@ -448,19 +488,30 @@ async def _load_recording(
     return recording
 
 
-async def deliver_recording(meeting_uuid: str, *args: Any) -> None:
+async def deliver_recording(
+    meeting_uuid: str,
+    zoom_user_id: str,
+    chat_id: int,
+    recording_files_from_event: list[dict[str, Any]],
+    *args: Any,
+) -> None:
     """Process a recording unless its transcript was already delivered.
 
     Zoom sends two events for one meeting, and repeats events it thinks were lost.
     A later event waits for the running one, and takes over if that one failed.
     """
+    # The running event can still include a part that only this one names.
+    _remember_files(meeting_uuid, recording_files_from_event)
     lock = _meeting_locks.setdefault(meeting_uuid, asyncio.Lock())
     async with lock:
         with get_conn(get_settings().zoom_db_path) as conn:
             if is_delivered(conn, meeting_uuid):
                 logger.info("Meeting {}... is already delivered", meeting_uuid[:10])
+                _known_files.pop(meeting_uuid, None)
                 return
-        await process_recording(meeting_uuid, *args)
+        await process_recording(
+            meeting_uuid, zoom_user_id, chat_id, recording_files_from_event, *args
+        )
 
 
 async def process_recording(
@@ -484,14 +535,14 @@ async def process_recording(
         access_token,
         meeting_uuid,
         {
-            "recording_files": merge_files(
-                _known_files.get(meeting_uuid, []), recording_files_from_event or []
+            "recording_files": _remember_files(
+                meeting_uuid, recording_files_from_event or []
             ),
             "topic": topic or "",
             "start_time": start_time or "",
         },
     )
-    files = recording.get("recording_files", [])
+    files = _remember_files(meeting_uuid, recording["recording_files"])
     if not files:
         logger.error("No recording files found for meeting {}", meeting_uuid)
         return
@@ -499,7 +550,6 @@ async def process_recording(
     if not media:
         logger.error("No audio or video found for meeting {}", meeting_uuid)
         return
-    _known_files[meeting_uuid] = files
     parts = split_into_parts(media)
     topic, start_time = recording.get("topic", ""), recording.get("start_time", "")
 
@@ -507,10 +557,7 @@ async def process_recording(
         try:
             # Download everything first: without one part, nothing is sent.
             for part in parts:
-                part.path = await download_audio(
-                    part.file["download_url"],
-                    recording.get("download_access_token") or access_token,
-                )
+                await _download_part(recording, part, access_token)
                 paths.append(part.path)
             track("zoom_recording_audio_downloaded", {"meeting_uuid": meeting_uuid})
             caption = (
@@ -553,13 +600,15 @@ async def process_recording(
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)
-            if len(split_into_parts(_media_files(recording))) > len(parts):
+            files = _remember_files(meeting_uuid, recording["recording_files"])
+            known = _media_files({"recording_files": files})
+            if len(split_into_parts(known)) > len(parts):
                 logger.info("Zoom published another part of {}", meeting_uuid)
                 await process_recording(
                     meeting_uuid,
                     zoom_user_id,
                     chat_id,
-                    recording["recording_files"],
+                    files,
                     topic,
                     start_time,
                     telegram_user_id,

@@ -19,6 +19,8 @@ class Part:
     """One continuous stretch of a recording."""
 
     file: dict[str, Any]
+    # All files of this part, best first. `file` is the one in use.
+    formats: list[dict[str, Any]] = field(default_factory=list)
     path: str = ""
     transcript: str = ""
     segments: list[dict[str, Any]] = field(default_factory=list)
@@ -129,12 +131,12 @@ def _is_another_part(file: dict[str, Any], part: dict[str, Any]) -> bool:
 
 
 def split_into_parts(media: list[dict[str, Any]]) -> list[Part]:
-    """Return one file per part in the order of recording.
+    """Group files by part, in the order of recording.
 
     Prefer files that Zoom has finished, then those with a start, then audio.
     Files without a start go last.
     """
-    files: list[dict[str, Any]] = []
+    parts: list[Part] = []
     preferred = sorted(
         media,
         key=lambda f: (
@@ -144,10 +146,16 @@ def split_into_parts(media: list[dict[str, Any]]) -> list[Part]:
         ),
     )
     for file in preferred:
-        if all(_is_another_part(file, part) for part in files):
-            files.append(file)
-    files.sort(key=lambda f: recording_start(f) or datetime.max.replace(tzinfo=UTC))
-    return [Part(file) for file in files]
+        if all(_is_another_part(file, part.file) for part in parts):
+            parts.append(Part(file, formats=[file]))
+            continue
+        for part in parts:
+            if is_same_recording(file, part.file):
+                part.formats.append(file)
+                break
+    last = datetime.max.replace(tzinfo=UTC)
+    parts.sort(key=lambda part: recording_start(part.file) or last)
+    return parts
 
 
 def label_names(parts: list[Part]) -> dict[str, str]:

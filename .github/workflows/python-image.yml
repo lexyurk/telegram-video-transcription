@@ -13,6 +13,7 @@ on:
       - "main.py"
       - "telegram_bot/**"
       - "zoom_backend/**"
+      - "scripts/**"
       - "tests/**"
   push:
     branches: [main]
@@ -27,6 +28,7 @@ on:
       - "main.py"
       - "telegram_bot/**"
       - "zoom_backend/**"
+      - "scripts/**"
       - "tests/**"
 
 permissions:
@@ -42,10 +44,13 @@ jobs:
       - run: uv lock --check
       - run: uv run --only-group dev ruff check .
       - run: uv run --only-group dev ruff format --check .
-      # Import from outside the checkout, so files missing from the wheel fail here.
+      # Import every module from outside the checkout, so files missing from the wheel fail here.
       - run: uv build --wheel --out-dir "$RUNNER_TEMP/wheel"
-      - run: uv run --isolated --no-project --python 3.11 --with "$RUNNER_TEMP"/wheel/*.whl python -c "import analytics, telegram_bot.bot, zoom_backend.app"
-        working-directory: ${{ runner.temp }}
+      - run: |
+          modules=$(git ls-files analytics.py 'telegram_bot/*.py' 'zoom_backend/*.py' | sed 's/\.py$//; s/\/__init__$//; s/\//./g')
+          cd "$RUNNER_TEMP"
+          uv run --isolated --no-project --python 3.11 --with wheel/*.whl \
+            python -c 'import importlib, sys; [importlib.import_module(m) for m in sys.argv[1:]]' $modules
 
   verify:
     runs-on: ubuntu-latest

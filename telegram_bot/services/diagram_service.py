@@ -59,84 +59,35 @@ class DiagramService:
             )
             logger.info(f"Selected diagram type: {diagram_type}")
 
-            # Extract data and create diagram based on type
-            if diagram_type == "flowchart":
-                nodes, edges = await self.data_extractor.extract_flowchart_data(
-                    clean_transcript, custom_prompt
-                )
-                title = (
-                    "Process Flow"
-                    if not custom_prompt
-                    else f"Process Flow: {custom_prompt[:30]}"
-                )
-                return await self.python_generator.create_flowchart(nodes, edges, title)
-
-            elif diagram_type == "relationship":
-                (
-                    entities,
-                    relationships,
-                ) = await self.data_extractor.extract_relationship_data(
-                    clean_transcript, custom_prompt
-                )
-                title = (
-                    "Relationships"
-                    if not custom_prompt
-                    else f"Relationships: {custom_prompt[:30]}"
-                )
-                return await self.python_generator.create_relationship_diagram(
-                    entities, relationships, title
-                )
-
+            extractor = self.data_extractor
+            generator = self.python_generator
+            if diagram_type == "relationship":
+                title = "Relationships"
+                extract = extractor.extract_relationship_data
+                draw = generator.create_relationship_diagram
             elif diagram_type == "timeline":
-                events = await self.data_extractor.extract_timeline_data(
-                    clean_transcript, custom_prompt
-                )
-                title = (
-                    "Timeline"
-                    if not custom_prompt
-                    else f"Timeline: {custom_prompt[:30]}"
-                )
-                return await self.python_generator.create_timeline_diagram(
-                    events, title
-                )
-
+                title = "Timeline"
+                extract = extractor.extract_timeline_data
+                draw = generator.create_timeline_diagram
             elif diagram_type == "hierarchy":
-                hierarchy = await self.data_extractor.extract_hierarchy_data(
-                    clean_transcript, custom_prompt
-                )
-                title = (
-                    "Hierarchy"
-                    if not custom_prompt
-                    else f"Hierarchy: {custom_prompt[:30]}"
-                )
-                return await self.python_generator.create_hierarchy_diagram(
-                    hierarchy, title
-                )
-
+                title = "Hierarchy"
+                extract = extractor.extract_hierarchy_data
+                draw = generator.create_hierarchy_diagram
             elif diagram_type == "chart":
-                chart_data, chart_type = await self.data_extractor.extract_chart_data(
-                    clean_transcript, custom_prompt
-                )
-                title = (
-                    "Data Chart"
-                    if not custom_prompt
-                    else f"Chart: {custom_prompt[:30]}"
-                )
-                return await self.python_generator.create_simple_chart(
-                    chart_data, chart_type, title
-                )
-
+                title = "Chart" if custom_prompt else "Data Chart"
+                extract = extractor.extract_chart_data
+                draw = generator.create_simple_chart
             else:
-                # Default to flowchart
-                nodes, edges = await self.data_extractor.extract_flowchart_data(
-                    clean_transcript, custom_prompt
-                )
-                title = (
-                    "Process Flow"
-                    if not custom_prompt
-                    else f"Process Flow: {custom_prompt[:30]}"
-                )
-                return await self.python_generator.create_flowchart(nodes, edges, title)
+                title = "Process Flow"
+                extract = extractor.extract_flowchart_data
+                draw = generator.create_flowchart
+            if custom_prompt:
+                title += f": {custom_prompt[:30]}"
+
+            data = await extract(clean_transcript, custom_prompt)
+            # Flowcharts, relationships and charts are described by two values
+            parts = data if isinstance(data, tuple) else (data,)
+            return await draw(*parts, title)
 
         except Exception as e:
             logger.error(f"Error creating Python diagram: {e}", exc_info=True)

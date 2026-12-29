@@ -107,3 +107,8 @@ async def test_words_become_segments_without_paragraphs(tmp_path):
         (0, "c"),
         (1, "d"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_silence_is_not_a_failure(tmp_path):
+    assert await _transcribe(tmp_path, {"transcript": ""}) == ("", [])

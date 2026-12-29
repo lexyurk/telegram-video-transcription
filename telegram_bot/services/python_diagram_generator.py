@@ -3,11 +3,15 @@
 import os
 import tempfile
 import textwrap
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import matplotlib.pyplot as plt
 import networkx as nx
 import seaborn as sns
 from loguru import logger
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
 # Set matplotlib backend to Agg for headless environments
 plt.switch_backend("Agg")
@@ -33,6 +37,51 @@ def _entity_color(entity: str) -> str:
         if any(keyword in name for keyword in keywords):
             return color
     return "primary"
+
+
+def _lay_out_tree(
+    hierarchy: dict,
+) -> tuple[list[str], list[tuple[int, int]], list[tuple[int, float]]]:
+    """Return node labels, (parent, child) edges and (depth, row) positions.
+
+    Each leaf takes one row, and a parent sits in the middle of its children.
+    Equal names in different branches stay separate nodes.
+    """
+    labels: list[str] = []
+    edges: list[tuple[int, int]] = []
+    pos: list[tuple[int, float]] = []
+    leaves = 0
+
+    def add(label: str, children: object, depth: int) -> int:
+        nonlocal leaves
+        node = len(labels)
+        labels.append(str(label))
+        pos.append((depth, 0))
+        child_nodes = add_all(children, depth + 1)
+        edges.extend((node, child) for child in child_nodes)
+        if child_nodes:
+            row = (pos[child_nodes[0]][1] + pos[child_nodes[-1]][1]) / 2
+        else:
+            row = leaves
+            leaves += 1
+        pos[node] = (depth, row)
+        return node
+
+    def add_all(children: object, depth: int) -> list[int]:
+        if isinstance(children, dict):
+            return [add(label, below, depth) for label, below in children.items()]
+        if isinstance(children, list):
+            nodes = []
+            for child in children:
+                if isinstance(child, dict):
+                    nodes.extend(add_all(child, depth))
+                else:
+                    nodes.append(add(child, None, depth))
+            return nodes
+        return [] if children in (None, "") else [add(str(children), None, depth)]
+
+    add_all(hierarchy, 0)
+    return labels, edges, pos
 
 
 class PythonDiagramGenerator:
@@ -73,14 +122,19 @@ class PythonDiagramGenerator:
         self.figure_size = (19.2, 10.8)  # 1920x1080 at 100 DPI
         self.dpi = 100
 
-    def _new_figure(self):
+    @contextmanager
+    def _figure(self) -> Iterator[tuple[Figure, Axes]]:
+        """Open an empty figure, and close it even if drawing fails."""
         fig, ax = plt.subplots(figsize=self.figure_size, dpi=self.dpi)
         fig.patch.set_facecolor(self.colors["background"])
         ax.set_facecolor(self.colors["background"])
-        return fig, ax
+        try:
+            yield fig, ax
+        finally:
+            plt.close(fig)
 
     def _save(self, fig) -> str:
-        """Write the figure to a PNG file, close it, and return the path."""
+        """Write the figure to a PNG file and return the path."""
         fd, output_path = tempfile.mkstemp(prefix="diagram_", suffix=".png")
         os.close(fd)
         plt.tight_layout()
@@ -92,14 +146,13 @@ class PythonDiagramGenerator:
             dpi=self.dpi,
             format="png",
         )
-        plt.close(fig)
         return output_path
 
     async def create_flowchart(
         self, nodes: list[dict], edges: list[tuple], title: str = "System Architecture"
-    ) -> str | None:
+    ) -> str:
         """Create a flowchart diagram optimized for system architecture visualization."""
-        try:
+        with self._figure() as (fig, ax):
             # Create directed graph
             G = nx.DiGraph()
 
@@ -115,17 +168,8 @@ class PythonDiagramGenerator:
             for edge in edges:
                 G.add_edge(edge[0], edge[1], label=edge[2] if len(edge) > 2 else "")
 
-            fig, ax = self._new_figure()
+            pos = nx.spring_layout(G, k=5, iterations=150, seed=42)
 
-            # Use hierarchical layout for better system architecture visualization
-            try:
-                # Try hierarchical layout first
-                pos = nx.nx_agraph.graphviz_layout(G, prog="dot")
-            except Exception:
-                # Fallback to spring layout with better spacing
-                pos = nx.spring_layout(G, k=5, iterations=150, seed=42)
-
-            # Draw nodes with different colors and sizes based on type
             node_types = [node_type for _, node_type in G.nodes(data="node_type")]
             node_colors = [
                 self.colors.get(node_type, self.colors["service"])
@@ -238,18 +282,14 @@ class PythonDiagramGenerator:
             logger.info(f"Successfully created flowchart: {output_path}")
             return output_path
 
-        except Exception as e:
-            logger.error(f"Error creating flowchart: {e}", exc_info=True)
-            return None
-
     async def create_relationship_diagram(
         self,
         entities: list[str],
         relationships: list[tuple],
         title: str = "System Dependencies",
-    ) -> str | None:
+    ) -> str:
         """Create a relationship/network diagram for technical dependencies and connections."""
-        try:
+        with self._figure() as (fig, ax):
             # Create directed graph for technical dependencies
             G = nx.DiGraph()
 
@@ -269,8 +309,6 @@ class PythonDiagramGenerator:
                     G.add_edge(rel[0], rel[1], weight=weight, rel_type=rel_type)
                     if rel_type:
                         edge_labels[(rel[0], rel[1])] = rel_type
-
-            fig, ax = self._new_figure()
 
             # Generate layout
             if len(G.nodes()) <= 10:
@@ -350,17 +388,11 @@ class PythonDiagramGenerator:
             logger.info(f"Successfully created relationship diagram: {output_path}")
             return output_path
 
-        except Exception as e:
-            logger.error(f"Error creating relationship diagram: {e}", exc_info=True)
-            return None
-
     async def create_timeline_diagram(
         self, events: list[dict], title: str = "Timeline"
-    ) -> str | None:
+    ) -> str:
         """Create a timeline diagram for meeting events and milestones."""
-        try:
-            fig, ax = self._new_figure()
-
+        with self._figure() as (fig, ax):
             # Sort events by order if provided, otherwise use list order
             sorted_events = sorted(
                 events, key=lambda x: x.get("order", events.index(x))
@@ -442,7 +474,7 @@ class PythonDiagramGenerator:
             # Add legend for event types
             legend_elements = []
             unique_types = {event.get("type", "discussion") for event in sorted_events}
-            for event_type in unique_types:
+            for event_type in sorted(unique_types):
                 color = self.colors.get(event_type, self.colors["discussion"])
                 legend_elements.append(
                     plt.Line2D(
@@ -476,113 +508,57 @@ class PythonDiagramGenerator:
             logger.info(f"Successfully created timeline diagram: {output_path}")
             return output_path
 
-        except Exception as e:
-            logger.error(f"Error creating timeline diagram: {e}", exc_info=True)
-            return None
-
     async def create_hierarchy_diagram(
         self, hierarchy: dict, title: str = "Hierarchy"
-    ) -> str | None:
-        """Create a hierarchical/organizational diagram."""
-        try:
-            # Create directed graph
-            G = nx.DiGraph()
-
-            def add_hierarchy_to_graph(parent, children_dict, graph):
-                if isinstance(children_dict, dict):
-                    for child, grandchildren in children_dict.items():
-                        graph.add_edge(parent, child)
-                        add_hierarchy_to_graph(child, grandchildren, graph)
-                elif isinstance(children_dict, list):
-                    for child in children_dict:
-                        graph.add_edge(parent, child)
-
-            # Add root and build hierarchy
-            root = list(hierarchy.keys())[0]
-            G.add_node(root)
-            add_hierarchy_to_graph(root, hierarchy[root], G)
-
-            fig, ax = self._new_figure()
-
-            # Use hierarchical layout
-            pos = (
-                nx.nx_agraph.graphviz_layout(G, prog="dot")
-                if hasattr(nx, "nx_agraph")
-                else nx.spring_layout(G, k=3, iterations=50)
-            )
-
-            # Draw nodes with different colors based on hierarchy level
-            levels = {}
-            for node in G.nodes():
-                try:
-                    levels[node] = nx.shortest_path_length(G, root, node)
-                except Exception:
-                    levels[node] = 0
-
-            max_level = max(levels.values()) if levels else 0
-
-            for level in range(max_level + 1):
-                level_nodes = [
-                    node for node, node_level in levels.items() if node_level == level
-                ]
-                color_intensity = 1 - (level * 0.2)
-                color = plt.cm.Greens(max(0.3, color_intensity))
-
-                nx.draw_networkx_nodes(
-                    G,
-                    pos,
-                    nodelist=level_nodes,
-                    node_color=[color],
-                    node_size=2500,
-                    alpha=0.9,
-                    ax=ax,
+    ) -> str:
+        """Create a tree diagram that grows from left to right."""
+        with self._figure() as (fig, ax):
+            labels, edges, pos = _lay_out_tree(hierarchy)
+            for parent, child in edges:
+                (x1, y1), (x2, y2) = pos[parent], pos[child]
+                middle = (x1 + x2) / 2
+                ax.plot(
+                    [x1, middle, middle, x2],
+                    [y1, y1, y2, y2],
+                    color=self.colors["edge"],
+                    linewidth=1.5,
+                    zorder=1,
                 )
-
-            # Draw edges
-            nx.draw_networkx_edges(
-                G,
-                pos,
-                edge_color=self.colors["accent"],
-                arrows=True,
-                arrowsize=15,
-                arrowstyle="->",
-                width=2,
-                alpha=0.7,
-                ax=ax,
-            )
-
-            # Draw labels
-            nx.draw_networkx_labels(
-                G,
-                pos,
-                font_size=9,
-                font_color=self.colors["text"],
-                font_weight="bold",
-                ax=ax,
-            )
-
-            # Set title
+            # Shrink the text of tall trees so rows do not overlap
+            rows = max(row for _, row in pos) + 1
+            font_size = max(5, min(13, 400 / rows))
+            for label, (depth, row) in zip(labels, pos, strict=True):
+                color = plt.cm.Greens(max(0.15, 0.75 - depth * 0.2))
+                ax.text(
+                    depth,
+                    row,
+                    textwrap.fill(label, 28) if rows <= 25 else label[:40],
+                    ha="center",
+                    va="center",
+                    fontsize=font_size,
+                    fontweight="bold",
+                    color="white" if depth == 0 else self.colors["text"],
+                    bbox={
+                        "boxstyle": "round,pad=0.4",
+                        "facecolor": color,
+                        "edgecolor": self.colors["accent"],
+                    },
+                )
+            ax.set_xlim(-0.5, max(depth for depth, _ in pos) + 0.5)
+            ax.set_ylim(rows, -1)
             ax.set_title(
-                title, fontsize=16, fontweight="bold", color=self.colors["text"], pad=20
+                title, fontsize=18, fontweight="bold", color=self.colors["text"], pad=25
             )
             ax.axis("off")
-
             output_path = self._save(fig)
-
             logger.info(f"Successfully created hierarchy diagram: {output_path}")
             return output_path
 
-        except Exception as e:
-            logger.error(f"Error creating hierarchy diagram: {e}", exc_info=True)
-            return None
-
     async def create_simple_chart(
         self, data: dict, chart_type: str = "bar", title: str = "Chart"
-    ) -> str | None:
+    ) -> str:
         """Create a simple chart (bar, pie, etc.) for meeting data."""
-        try:
-            fig, ax = self._new_figure()
-
+        with self._figure() as (fig, ax):
             labels = list(data.keys())
             values = list(data.values())
 
@@ -648,7 +624,3 @@ class PythonDiagramGenerator:
 
             logger.info(f"Successfully created {chart_type} chart: {output_path}")
             return output_path
-
-        except Exception as e:
-            logger.error(f"Error creating {chart_type} chart: {e}", exc_info=True)
-            return None

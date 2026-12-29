@@ -18,7 +18,10 @@ class DiagramDataExtractor:
         """Ask the model for JSON and parse it, with or without a Markdown fence."""
         result = (await self.ai_model.generate_text(prompt)).strip()
         result = result.removeprefix("```json").removeprefix("```").removesuffix("```")
-        return json.loads(result)
+        data = json.loads(result)
+        if not any(data.values()):
+            raise ValueError("The model found nothing to draw")
+        return data
 
     async def analyze_transcript_for_diagram_type(self, transcript: str) -> str:
         """Analyze transcript and determine the best diagram type."""
@@ -127,27 +130,16 @@ Example format (labels will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
-            nodes = data.get("nodes", [])
-            edges = data.get("edges", [])
+        data = await self._generate_json(base_prompt)
+        nodes = data["nodes"]
+        edges = data.get("edges", [])
 
-            formatted_edges = [tuple(edge) for edge in edges if len(edge) >= 2]
+        formatted_edges = [tuple(edge) for edge in edges if len(edge) >= 2]
 
-            logger.info(
-                f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
-            )
-            return nodes, formatted_edges
-
-        except Exception as e:
-            logger.error(f"Error extracting flowchart data: {e}")
-            # Return simple fallback structure
-            return [
-                {"id": "client", "label": "Client App", "type": "service"},
-                {"id": "server", "label": "Backend Server", "type": "service"},
-                {"id": "database", "label": "Database", "type": "database"},
-                {"id": "cache", "label": "Cache Layer", "type": "cache"},
-            ], [("client", "server"), ("server", "database"), ("server", "cache")]
+        logger.info(
+            f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
+        )
+        return nodes, formatted_edges
 
     async def extract_relationship_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -202,27 +194,16 @@ Example format (names will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
-            entities = data.get("entities", [])
-            relationships = data.get("relationships", [])
+        data = await self._generate_json(base_prompt)
+        entities = data["entities"]
+        relationships = data.get("relationships", [])
 
-            formatted_relationships = [
-                tuple(rel) for rel in relationships if len(rel) >= 2
-            ]
+        formatted_relationships = [tuple(rel) for rel in relationships if len(rel) >= 2]
 
-            logger.info(
-                f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
-            )
-            return entities, formatted_relationships
-
-        except Exception as e:
-            logger.error(f"Error extracting relationship data: {e}")
-            # Return simple fallback
-            return ["Frontend", "Backend API", "Database"], [
-                ("Frontend", "Backend API", 4, "calls"),
-                ("Backend API", "Database", 5, "queries"),
-            ]
+        logger.info(
+            f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
+        )
+        return entities, formatted_relationships
 
     async def extract_timeline_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -272,42 +253,11 @@ Example format (labels will be in the transcript's language):
 Meeting Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
-            events = data.get("events", [])
+        data = await self._generate_json(base_prompt)
+        events = data["events"]
 
-            logger.info(f"Extracted timeline: {len(events)} events")
-            return events
-
-        except Exception as e:
-            logger.error(f"Error extracting timeline data: {e}")
-            # Return simple fallback
-            return [
-                {
-                    "label": "Meeting started",
-                    "order": 1,
-                    "type": "discussion",
-                    "timeframe": "today",
-                },
-                {
-                    "label": "Main topics discussed",
-                    "order": 2,
-                    "type": "discussion",
-                    "timeframe": "today",
-                },
-                {
-                    "label": "Action items identified",
-                    "order": 3,
-                    "type": "action",
-                    "timeframe": "today",
-                },
-                {
-                    "label": "Next steps planned",
-                    "order": 4,
-                    "type": "action",
-                    "timeframe": "upcoming",
-                },
-            ]
+        logger.info(f"Extracted timeline: {len(events)} events")
+        return events
 
     async def extract_hierarchy_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -369,22 +319,10 @@ Example format (labels will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            data = await self._generate_json(base_prompt)
+        data = await self._generate_json(base_prompt)
 
-            logger.info(f"Extracted hierarchy: {len(data)} root nodes")
-            return data
-
-        except Exception as e:
-            logger.error(f"Error extracting hierarchy data: {e}")
-            # Return simple fallback
-            return {
-                "Application Layer": {
-                    "Frontend": ["UI Components", "Client Logic"],
-                    "Backend": ["API Endpoints", "Business Logic"],
-                },
-                "Data Layer": ["Database", "Cache"],
-            }
+        logger.info(f"Extracted hierarchy: {len(data)} root nodes")
+        return data
 
     async def extract_chart_data(
         self, transcript: str, custom_prompt: str | None = None
@@ -432,17 +370,13 @@ Example format (labels will be in the transcript's language):
 Technical Discussion Transcript:
 {transcript}"""
 
-        try:
-            parsed_data = await self._generate_json(base_prompt)
-            chart_data = parsed_data.get("data", {})
-            chart_type = parsed_data.get("chart_type", "bar")
+        parsed_data = await self._generate_json(base_prompt)
+        chart_data = parsed_data["data"]
+        if not chart_data:
+            raise ValueError("The model found no numbers to draw")
+        chart_type = parsed_data.get("chart_type", "bar")
 
-            logger.info(
-                f"Extracted chart data: {len(chart_data)} categories, type: {chart_type}"
-            )
-            return chart_data, chart_type
-
-        except Exception as e:
-            logger.error(f"Error extracting chart data: {e}")
-            # Return simple fallback
-            return {"Service A": 100, "Service B": 150, "Service C": 75}, "bar"
+        logger.info(
+            f"Extracted chart data: {len(chart_data)} categories, type: {chart_type}"
+        )
+        return chart_data, chart_type

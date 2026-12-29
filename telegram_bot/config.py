@@ -50,12 +50,16 @@ class Settings(BaseSettings):
     enable_paragraphs: bool = Field(default=True, alias="ENABLE_PARAGRAPHS")
     enable_utterances: bool = Field(default=True, alias="ENABLE_UTTERANCES")
     enable_smart_format: bool = Field(default=True, alias="ENABLE_SMART_FORMAT")
-    enable_profanity_filter: bool = Field(default=False, alias="ENABLE_PROFANITY_FILTER")
+    enable_profanity_filter: bool = Field(
+        default=False, alias="ENABLE_PROFANITY_FILTER"
+    )
     enable_redaction: bool = Field(default=False, alias="ENABLE_REDACTION")
     enable_filler_words: bool = Field(default=True, alias="ENABLE_FILLER_WORDS")
 
     gemini_model: str = Field(default="gemini-3-pro-preview", alias="GEMINI_MODEL")
-    claude_model: str = Field(default="claude-sonnet-4-5-20250929", alias="CLAUDE_MODEL")
+    claude_model: str = Field(
+        default="claude-sonnet-4-5-20250929", alias="CLAUDE_MODEL"
+    )
     openai_model: str = Field(default="gpt-6.1-sol", alias="OPENAI_MODEL")
     openai_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(
         default="low", alias="OPENAI_REASONING_EFFORT"
@@ -77,7 +81,9 @@ class Settings(BaseSettings):
     rag_chunk_size: int = Field(default=400, alias="RAG_CHUNK_SIZE")
     rag_chunk_overlap: int = Field(default=80, alias="RAG_CHUNK_OVERLAP")
     rag_retrieval_k: int = Field(default=12, alias="RAG_RETRIEVAL_K")
-    rag_similarity_threshold: float = Field(default=0.7, alias="RAG_SIMILARITY_THRESHOLD")
+    rag_similarity_threshold: float = Field(
+        default=0.7, alias="RAG_SIMILARITY_THRESHOLD"
+    )
 
     # Zoom integration
     zoom_client_id: str = Field(default="", alias="ZOOM_CLIENT_ID")
@@ -86,7 +92,9 @@ class Settings(BaseSettings):
     zoom_webhook_secret: str = Field(default="", alias="ZOOM_WEBHOOK_SECRET")
     state_secret: str = Field(default="", alias="STATE_SECRET")
     backend_base_url: str = Field(default="", alias="BACKEND_BASE_URL")
-    zoom_db_path: str = Field(default="./temp/zoom_integration.sqlite3", alias="ZOOM_DB_PATH")
+    zoom_db_path: str = Field(
+        default="./temp/zoom_integration.sqlite3", alias="ZOOM_DB_PATH"
+    )
 
     # PostHog analytics
     posthog_api_key: str = Field(default="", alias="POSTHOG_API_KEY")

@@ -75,4 +75,4 @@ class FileService:
                 os.remove(file_path)
                 logger.info(f"Cleaned up file: {file_path}")
         except OSError as e:
-            logger.warning(f"Failed to cleanup file {file_path}: {e}") 
+            logger.warning(f"Failed to cleanup file {file_path}: {e}")

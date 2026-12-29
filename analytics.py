@@ -3,6 +3,7 @@
 Provides a tiny wrapper that is safe to import in any part of the app.
 If POSTHOG_API_KEY is missing, all calls are no-ops.
 """
+
 import atexit
 import os
 from typing import Any, Dict, Optional
@@ -23,7 +24,9 @@ class Analytics:
     def __init__(self, api_key: Optional[str], host: Optional[str]) -> None:
         # Enable when API key is present. Use official PostHog client with explicit kwargs.
         self.api_key = (api_key or "").strip()
-        self.host = (host or os.getenv("POSTHOG_HOST") or "https://app.posthog.com").strip()
+        self.host = (
+            host or os.getenv("POSTHOG_HOST") or "https://app.posthog.com"
+        ).strip()
         self.enabled = bool(self.api_key)
         self._client: Optional[_PosthogClient] = None
 
@@ -34,7 +37,9 @@ class Analytics:
         self._client = _PosthogClient(project_api_key=self.api_key, host=self.host)
         atexit.register(self.flush)
 
-    def identify(self, distinct_id: str, properties: Optional[Dict[str, Any]] = None) -> None:
+    def identify(
+        self, distinct_id: str, properties: Optional[Dict[str, Any]] = None
+    ) -> None:
         if not self.enabled or not self._client:
             return
         try:
@@ -74,7 +79,10 @@ class Analytics:
             self._client.capture(
                 event="$create_alias",
                 distinct_id=primary_distinct_id,
-                properties={"alias": secondary_distinct_id, "distinct_id": primary_distinct_id},
+                properties={
+                    "alias": secondary_distinct_id,
+                    "distinct_id": primary_distinct_id,
+                },
             )
         except Exception:
             pass
@@ -91,7 +99,9 @@ class Analytics:
             if hasattr(self._client, "group_identify"):
                 # Newer client API
                 self._client.group_identify(
-                    group_type=group_type, group_key=group_key, properties=properties or {}
+                    group_type=group_type,
+                    group_key=group_key,
+                    properties=properties or {},
                 )
             else:
                 # Fallback using capture semantics

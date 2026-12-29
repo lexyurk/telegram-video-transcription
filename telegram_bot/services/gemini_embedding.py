@@ -52,4 +52,3 @@ class GeminiEmbeddingFunction:
                 return list(values)
 
         raise ValueError("Gemini embed response did not include embedding values.")
-

@@ -29,7 +29,9 @@ class RAGIntentParser:
         self.ai_model = ai_model or create_ai_model()
         logger.info("RAG intent parser initialized")
 
-    async def parse(self, message: str, context: Optional[dict[str, Any]] = None) -> ParsedIntent:
+    async def parse(
+        self, message: str, context: Optional[dict[str, Any]] = None
+    ) -> ParsedIntent:
         """Parse a free-form message into a structured intent."""
 
         context = context or {}
@@ -75,7 +77,9 @@ class RAGIntentParser:
     def _build_prompt(self, message: str, context: dict[str, Any]) -> str:
         """Build intent parsing prompt with examples."""
         previous = context.get("previous_intent")
-        previous_section = f"\nPrevious intent: {json.dumps(previous)}\n" if previous else ""
+        previous_section = (
+            f"\nPrevious intent: {json.dumps(previous)}\n" if previous else ""
+        )
 
         return f"""You are an intent classification assistant for a meeting knowledge base.
 Convert the user message into a structured JSON object.
@@ -154,6 +158,8 @@ Message: "What are my action items from this week's discussions?"
         """Extract JSON from LLM response, handling markdown wrappers."""
         response = response.strip()
         if response.startswith("```"):
-            lines = [line for line in response.splitlines() if not line.startswith("```")]
+            lines = [
+                line for line in response.splitlines() if not line.startswith("```")
+            ]
             response = "\n".join(lines).strip()
         return json.loads(response)

@@ -65,9 +65,7 @@ def _migrate_add_bridge_chat_id(conn: sqlite3.Connection) -> None:
     cur = conn.execute("PRAGMA table_info(zoom_connections)")
     columns = {row[1] for row in cur.fetchall()}
     if "bridge_chat_id" not in columns:
-        conn.execute(
-            "ALTER TABLE zoom_connections ADD COLUMN bridge_chat_id INTEGER"
-        )
+        conn.execute("ALTER TABLE zoom_connections ADD COLUMN bridge_chat_id INTEGER")
 
 
 @contextmanager
@@ -129,7 +127,9 @@ def save_connection(
     )
 
 
-def get_connection_by_zoom_user_id(conn: sqlite3.Connection, zoom_user_id: str) -> Optional[sqlite3.Row]:
+def get_connection_by_zoom_user_id(
+    conn: sqlite3.Connection, zoom_user_id: str
+) -> Optional[sqlite3.Row]:
     cur = conn.execute(
         "SELECT * FROM zoom_connections WHERE zoom_user_id = ?",
         (zoom_user_id,),
@@ -137,7 +137,9 @@ def get_connection_by_zoom_user_id(conn: sqlite3.Connection, zoom_user_id: str) 
     return cur.fetchone()
 
 
-def get_chat_id_for_zoom_user(conn: sqlite3.Connection, zoom_user_id: str) -> Optional[int]:
+def get_chat_id_for_zoom_user(
+    conn: sqlite3.Connection, zoom_user_id: str
+) -> Optional[int]:
     cur = conn.execute(
         """
         SELECT users.chat_id FROM zoom_connections
@@ -150,7 +152,9 @@ def get_chat_id_for_zoom_user(conn: sqlite3.Connection, zoom_user_id: str) -> Op
     return int(row[0]) if row else None
 
 
-def get_telegram_user_id_for_zoom_user(conn: sqlite3.Connection, zoom_user_id: str) -> Optional[int]:
+def get_telegram_user_id_for_zoom_user(
+    conn: sqlite3.Connection, zoom_user_id: str
+) -> Optional[int]:
     """Get the telegram_user_id associated with a zoom_user_id."""
     cur = conn.execute(
         """
@@ -287,4 +291,3 @@ def get_bridge_chat_id(conn: sqlite3.Connection, zoom_user_id: str) -> Optional[
     if row and row[0] is not None:
         return int(row[0])
     return None
-

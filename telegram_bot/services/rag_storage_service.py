@@ -113,7 +113,9 @@ class RAGStorageService:
                     (user_id, chat_id),
                 )
             else:
-                conn.execute("DELETE FROM rag_user_settings WHERE user_id=?", (user_id,))
+                conn.execute(
+                    "DELETE FROM rag_user_settings WHERE user_id=?", (user_id,)
+                )
                 conn.execute("DELETE FROM rag_meetings WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM rag_projects WHERE user_id=?", (user_id,))
         self._last_intent.pop(user_id, None)
@@ -136,7 +138,15 @@ class RAGStorageService:
                 INSERT OR REPLACE INTO rag_meetings(meeting_id, user_id, chat_id, meeting_date, title, topics, metadata)
                 VALUES(?, ?, ?, ?, ?, ?, ?)
                 """,
-                (meeting_id, user_id, chat_id, meeting_date, title, json.dumps(topics), json.dumps(metadata)),
+                (
+                    meeting_id,
+                    user_id,
+                    chat_id,
+                    meeting_date,
+                    title,
+                    json.dumps(topics),
+                    json.dumps(metadata),
+                ),
             )
         logger.debug("Recorded meeting {} for user {}", meeting_id, user_id)
 
@@ -195,7 +205,9 @@ class RAGStorageService:
                     """,
                     (user_id, alias_norm, float(confidence), now),
                 )
-        logger.debug("Upserted projects for user {}: {}", user_id, list(projects.keys()))
+        logger.debug(
+            "Upserted projects for user {}: {}", user_id, list(projects.keys())
+        )
 
     def list_projects(self, user_id: int) -> list[dict[str, Any]]:
         """List all tracked projects for a user."""

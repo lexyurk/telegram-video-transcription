@@ -17,35 +17,39 @@ class SpeakerIdentificationService:
         """Initialize the speaker identification service."""
         self.ai_model = ai_model or create_ai_model()
 
-    def _disambiguate_speaker_names(self, speaker_names: Dict[str, str]) -> Dict[str, str]:
+    def _disambiguate_speaker_names(
+        self, speaker_names: Dict[str, str]
+    ) -> Dict[str, str]:
         """
         Disambiguate speaker names by adding suffixes when multiple speakers have the same name.
-        
+
         Args:
             speaker_names: Original mapping of speaker IDs to names
-            
+
         Returns:
             Updated mapping with disambiguated names
         """
         if not speaker_names:
             return speaker_names
-            
+
         # Count occurrences of each name
         name_counts = Counter(speaker_names.values())
-        
+
         # Find names that appear more than once
         duplicate_names = {name for name, count in name_counts.items() if count > 1}
-        
+
         if not duplicate_names:
             # No duplicates, return original
             return speaker_names
-            
-        logger.info(f"Found duplicate names that need disambiguation: {duplicate_names}")
-        
+
+        logger.info(
+            f"Found duplicate names that need disambiguation: {duplicate_names}"
+        )
+
         # Create disambiguated names
         disambiguated_names = {}
         name_counters = {}
-        
+
         for speaker_id, name in speaker_names.items():
             if name in duplicate_names:
                 # This name appears multiple times, add a suffix
@@ -53,20 +57,20 @@ class SpeakerIdentificationService:
                     name_counters[name] = 1
                 else:
                     name_counters[name] += 1
-                
+
                 if name_counters[name] == 1:
                     # First occurrence gets " (1)" suffix
                     disambiguated_name = f"{name} (1)"
                 else:
                     # Subsequent occurrences get increasing numbers
                     disambiguated_name = f"{name} ({name_counters[name]})"
-                
+
                 disambiguated_names[speaker_id] = disambiguated_name
                 logger.info(f"Speaker {speaker_id}: '{name}' -> '{disambiguated_name}'")
             else:
                 # Name is unique, keep as is
                 disambiguated_names[speaker_id] = name
-                
+
         return disambiguated_names
 
     def _collect_speaker_ids_in_order(self, transcript: str) -> list[str]:
@@ -77,7 +81,7 @@ class SpeakerIdentificationService:
         ordered_ids: list[str] = []
         seen: Set[str] = set()
         line_pattern = re.compile(r"^(?:Speaker|Спикер)\s*(\d+)\s*:\s*", re.IGNORECASE)
-        for raw_line in transcript.split('\n'):
+        for raw_line in transcript.split("\n"):
             line = raw_line.strip()
             m = line_pattern.match(line)
             if not m:
@@ -88,7 +92,9 @@ class SpeakerIdentificationService:
                 ordered_ids.append(sid)
         return ordered_ids
 
-    def _map_external_names_by_first_occurrence(self, transcript: str, external_names: list[str]) -> Dict[str, str]:
+    def _map_external_names_by_first_occurrence(
+        self, transcript: str, external_names: list[str]
+    ) -> Dict[str, str]:
         """
         Map diarization speaker IDs to external names by order of first appearance in the transcript.
         Extra names are ignored; if fewer names than speakers, remaining speakers are unmapped.
@@ -167,43 +173,49 @@ Transcript:
             if not response_text:
                 logger.warning("No response from AI model")
                 return {}
-            
+
             response_text = response_text.strip()
-            
+
             # Try to extract JSON from the response
             try:
                 # Look for JSON object in the response
-                json_match = re.search(r'\{[^}]*\}', response_text)
+                json_match = re.search(r"\{[^}]*\}", response_text)
                 if json_match:
                     json_str = json_match.group()
                     speaker_names = json.loads(json_str)
-                    
+
                     # Validate the format
                     if isinstance(speaker_names, dict):
                         # Ensure all keys are strings and values are strings
                         validated_names = {}
                         for speaker_id, name in speaker_names.items():
-                            if isinstance(speaker_id, (str, int)) and isinstance(name, str):
+                            if isinstance(speaker_id, (str, int)) and isinstance(
+                                name, str
+                            ):
                                 validated_names[str(speaker_id)] = name.strip()
-                        
+
                         # Merge AI-detected names with explicit introductions (explicit wins on conflict)
                         merged = dict(validated_names)
                         try:
-                            if 'explicit_names' in locals() and explicit_names:
-                                merged.update({k: v for k, v in explicit_names.items() if v})
+                            if "explicit_names" in locals() and explicit_names:
+                                merged.update(
+                                    {k: v for k, v in explicit_names.items() if v}
+                                )
                         except Exception:
                             pass
-                        
+
                         # Disambiguate names if there are duplicates
                         disambiguated_names = self._disambiguate_speaker_names(merged)
-                        
-                        logger.info(f"Successfully identified {len(disambiguated_names)} speakers: {disambiguated_names}")
+
+                        logger.info(
+                            f"Successfully identified {len(disambiguated_names)} speakers: {disambiguated_names}"
+                        )
                         return disambiguated_names
-                    
+
                 else:
                     logger.warning("No JSON object found in AI response")
                     return {}
-                    
+
             except json.JSONDecodeError as e:
                 logger.warning(f"Failed to parse JSON from AI response: {e}")
                 logger.debug(f"AI response was: {response_text}")
@@ -225,12 +237,20 @@ Transcript:
         Returns a mapping of speaker number to detected name.
         """
         names: Dict[str, str] = {}
-        line_pattern = re.compile(r"^(?:Speaker|Спикер)\s*(\d+)\s*:\s*(.*)$", re.IGNORECASE)
+        line_pattern = re.compile(
+            r"^(?:Speaker|Спикер)\s*(\d+)\s*:\s*(.*)$", re.IGNORECASE
+        )
         patterns = [
-            re.compile(r"(?:for\s+(?:artificial\s+intelligence|ai)|for\s+the\s+record)[^\w]{0,10}.*?my\s+name\s+is\s+([A-Za-zА-Яа-яЁё\-\s]{2,60})", re.IGNORECASE),
-            re.compile(r"для\s+(?:искусственного\s+интеллекта|ии)[^\w]{0,10}.*?меня\s+зовут\s+([A-Za-zА-Яа-яЁё\-\s]{2,60})", re.IGNORECASE),
+            re.compile(
+                r"(?:for\s+(?:artificial\s+intelligence|ai)|for\s+the\s+record)[^\w]{0,10}.*?my\s+name\s+is\s+([A-Za-zА-Яа-яЁё\-\s]{2,60})",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"для\s+(?:искусственного\s+интеллекта|ии)[^\w]{0,10}.*?меня\s+зовут\s+([A-Za-zА-Яа-яЁё\-\s]{2,60})",
+                re.IGNORECASE,
+            ),
         ]
-        for raw_line in transcript.split('\n'):
+        for raw_line in transcript.split("\n"):
             line = raw_line.strip()
             m = line_pattern.match(line)
             if not m:
@@ -239,7 +259,7 @@ Transcript:
             for pat in patterns:
                 nm = pat.search(content)
                 if nm:
-                    name = nm.group(1).strip().strip('\"'"'"'«».,!?:;')
+                    name = nm.group(1).strip().strip("\"'«».,!?:;")
                     name = re.sub(r"\s+", " ", name)
                     if name:
                         names[str(speaker_id)] = name
@@ -248,7 +268,9 @@ Transcript:
             logger.info(f"Explicit self-introductions detected: {names}")
         return names
 
-    def replace_speaker_labels(self, transcript: str, speaker_names: Dict[str, str]) -> str:
+    def replace_speaker_labels(
+        self, transcript: str, speaker_names: Dict[str, str]
+    ) -> str:
         """
         Replace generic speaker labels with actual names in the transcript.
 
@@ -263,14 +285,18 @@ Transcript:
             return transcript
 
         updated_transcript = transcript
-        
+
         # Replace each speaker label with the actual name
         for speaker_id, name in speaker_names.items():
             # Replace English and Russian diarization labels
             replacement = f"{name}:"
-            updated_transcript = updated_transcript.replace(f"Speaker {speaker_id}:", replacement)
-            updated_transcript = updated_transcript.replace(f"Спикер {speaker_id}:", replacement)
-            
+            updated_transcript = updated_transcript.replace(
+                f"Speaker {speaker_id}:", replacement
+            )
+            updated_transcript = updated_transcript.replace(
+                f"Спикер {speaker_id}:", replacement
+            )
+
             logger.info(f"Replaced 'Speaker {speaker_id}:' with '{name}:'")
 
         return updated_transcript
@@ -296,31 +322,39 @@ Transcript:
             speaker_names: Dict[str, str] | None = None
             if external_candidate_names and prefer_external:
                 try:
-                    mapped = self._map_external_names_by_first_occurrence(transcript, external_candidate_names)
+                    mapped = self._map_external_names_by_first_occurrence(
+                        transcript, external_candidate_names
+                    )
                     if mapped:
                         speaker_names = self._disambiguate_speaker_names(mapped)
-                        logger.info(f"Applied {len(speaker_names)} external speaker names to transcript")
+                        logger.info(
+                            f"Applied {len(speaker_names)} external speaker names to transcript"
+                        )
                 except Exception as e:
                     logger.warning(f"Failed to apply external candidate names: {e}")
 
             # Fallback to AI identification if no names applied yet
             if not speaker_names:
                 speaker_names = await self.identify_speakers(transcript)
-            
+
             if speaker_names is None:
-                logger.error("Failed to identify speakers, returning original transcript")
+                logger.error(
+                    "Failed to identify speakers, returning original transcript"
+                )
                 return transcript
-            
+
             if not speaker_names:
                 logger.info("No speakers identified, returning original transcript")
                 return transcript
-            
+
             # Replace the labels with actual names (already disambiguated)
             updated_transcript = self.replace_speaker_labels(transcript, speaker_names)
-            
-            logger.info(f"Successfully processed transcript with {len(speaker_names)} identified speakers")
+
+            logger.info(
+                f"Successfully processed transcript with {len(speaker_names)} identified speakers"
+            )
             return updated_transcript
-            
+
         except Exception as e:
             logger.error(f"Error processing transcript with speaker names: {e}")
-            return transcript 
+            return transcript

@@ -23,18 +23,18 @@ class MediaInfoService:
         try:
             # Run ffprobe command to get duration
             cmd = [
-                'ffprobe',
-                '-v', 'quiet',
-                '-print_format', 'json',
-                '-show_format',
-                '-show_streams',
-                str(file_path)
+                "ffprobe",
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(file_path),
             ]
 
             process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
 
             stdout, stderr = await process.communicate()
@@ -49,17 +49,19 @@ class MediaInfoService:
             data = json.loads(stdout.decode())
 
             # Try to get duration from format first
-            if 'format' in data and 'duration' in data['format']:
-                duration = float(data['format']['duration'])
+            if "format" in data and "duration" in data["format"]:
+                duration = float(data["format"]["duration"])
                 logger.info(f"Extracted duration from format: {duration:.2f} seconds")
                 return duration
 
             # Fallback to stream duration
-            if 'streams' in data:
-                for stream in data['streams']:
-                    if 'duration' in stream:
-                        duration = float(stream['duration'])
-                        logger.info(f"Extracted duration from stream: {duration:.2f} seconds")
+            if "streams" in data:
+                for stream in data["streams"]:
+                    if "duration" in stream:
+                        duration = float(stream["duration"])
+                        logger.info(
+                            f"Extracted duration from stream: {duration:.2f} seconds"
+                        )
                         return duration
 
             logger.warning("No duration found in media file metadata")
@@ -83,34 +85,34 @@ class MediaInfoService:
             Dictionary with media information
         """
         info = {
-            'duration_seconds': None,
-            'duration_minutes': None,
-            'format': None,
-            'codec': None,
-            'bitrate': None,
-            'sample_rate': None,
-            'channels': None,
-            'has_video': False,
-            'has_audio': False,
-            'width': None,
-            'height': None,
-            'fps': None
+            "duration_seconds": None,
+            "duration_minutes": None,
+            "format": None,
+            "codec": None,
+            "bitrate": None,
+            "sample_rate": None,
+            "channels": None,
+            "has_video": False,
+            "has_audio": False,
+            "width": None,
+            "height": None,
+            "fps": None,
         }
 
         try:
             cmd = [
-                'ffprobe',
-                '-v', 'quiet',
-                '-print_format', 'json',
-                '-show_format',
-                '-show_streams',
-                str(file_path)
+                "ffprobe",
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(file_path),
             ]
 
             process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
 
             stdout, stderr = await process.communicate()
@@ -122,47 +124,49 @@ class MediaInfoService:
             data = json.loads(stdout.decode())
 
             # Extract format info
-            if 'format' in data:
-                fmt = data['format']
-                if 'duration' in fmt:
-                    info['duration_seconds'] = float(fmt['duration'])
-                    info['duration_minutes'] = info['duration_seconds'] / 60.0
-                if 'format_name' in fmt:
-                    info['format'] = fmt['format_name']
-                if 'bit_rate' in fmt:
-                    info['bitrate'] = int(fmt['bit_rate'])
+            if "format" in data:
+                fmt = data["format"]
+                if "duration" in fmt:
+                    info["duration_seconds"] = float(fmt["duration"])
+                    info["duration_minutes"] = info["duration_seconds"] / 60.0
+                if "format_name" in fmt:
+                    info["format"] = fmt["format_name"]
+                if "bit_rate" in fmt:
+                    info["bitrate"] = int(fmt["bit_rate"])
 
             # Extract stream info
-            if 'streams' in data:
-                for stream in data['streams']:
-                    codec_type = stream.get('codec_type')
+            if "streams" in data:
+                for stream in data["streams"]:
+                    codec_type = stream.get("codec_type")
 
-                    if codec_type == 'audio':
-                        info['has_audio'] = True
-                        if not info['codec']:
-                            info['codec'] = stream.get('codec_name')
-                        if 'sample_rate' in stream:
-                            info['sample_rate'] = int(stream['sample_rate'])
-                        if 'channels' in stream:
-                            info['channels'] = stream['channels']
+                    if codec_type == "audio":
+                        info["has_audio"] = True
+                        if not info["codec"]:
+                            info["codec"] = stream.get("codec_name")
+                        if "sample_rate" in stream:
+                            info["sample_rate"] = int(stream["sample_rate"])
+                        if "channels" in stream:
+                            info["channels"] = stream["channels"]
 
-                    elif codec_type == 'video':
-                        info['has_video'] = True
-                        if 'width' in stream:
-                            info['width'] = stream['width']
-                        if 'height' in stream:
-                            info['height'] = stream['height']
-                        if 'r_frame_rate' in stream:
+                    elif codec_type == "video":
+                        info["has_video"] = True
+                        if "width" in stream:
+                            info["width"] = stream["width"]
+                        if "height" in stream:
+                            info["height"] = stream["height"]
+                        if "r_frame_rate" in stream:
                             # Parse frame rate (e.g., "30/1" -> 30.0)
-                            rate = stream['r_frame_rate']
-                            if '/' in rate:
-                                num, den = rate.split('/')
-                                if den != '0':
-                                    info['fps'] = float(num) / float(den)
+                            rate = stream["r_frame_rate"]
+                            if "/" in rate:
+                                num, den = rate.split("/")
+                                if den != "0":
+                                    info["fps"] = float(num) / float(den)
 
-            logger.info(f"Extracted media info: duration={info['duration_minutes']:.2f} min, "
-                       f"format={info['format']}, has_video={info['has_video']}, "
-                       f"has_audio={info['has_audio']}")
+            logger.info(
+                f"Extracted media info: duration={info['duration_minutes']:.2f} min, "
+                f"format={info['format']}, has_video={info['has_video']}, "
+                f"has_audio={info['has_audio']}"
+            )
 
         except Exception as e:
             logger.error(f"Error extracting media info: {e}")

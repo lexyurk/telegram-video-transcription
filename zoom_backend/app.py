@@ -385,6 +385,14 @@ async def _apply_speaker_names(
     return transcript, participants
 
 
+def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        file
+        for file in recording.get("recording_files", [])
+        if file.get("file_type") in ("M4A", "MP4", None)
+    ]
+
+
 async def _load_recording(
     access_token: str, meeting_uuid: str, fallback: dict[str, Any]
 ) -> dict[str, Any]:
@@ -397,7 +405,7 @@ async def _load_recording(
         except (httpx.HTTPError, ValueError) as e:
             body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
             logger.error("Fetching recording failed: {} body={}", e, body)
-            if recording["recording_files"]:
+            if _media_files(recording):
                 return recording
             await asyncio.sleep(5)
     return recording
@@ -448,7 +456,7 @@ async def process_recording(
     if not files:
         logger.error("No recording files found for meeting {}", meeting_uuid)
         return
-    media = [f for f in files if f.get("file_type") in ("M4A", "MP4", None)]
+    media = _media_files(recording)
     if not media:
         logger.error("No audio or video found for meeting {}", meeting_uuid)
         return

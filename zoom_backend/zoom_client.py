@@ -12,6 +12,9 @@ from telegram_bot.config import Settings
 
 _API = "https://api.zoom.us/v2"
 
+# Seconds without any data, not for the whole download.
+DOWNLOAD_TIMEOUT = 60.0
+
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
@@ -80,7 +83,7 @@ async def fetch_participants(access_token: str, meeting_uuid: str) -> list[str]:
 
 async def download_audio(download_url: str, token: str) -> str:
     """Download a recording to a temporary file, with header then query auth."""
-    async with httpx.AsyncClient(timeout=None) as client:
+    async with httpx.AsyncClient(timeout=DOWNLOAD_TIMEOUT) as client:
         for url, headers in (
             (download_url, _bearer(token)),
             (_with_token(download_url, token), {}),

@@ -7,13 +7,16 @@ import httpx
 from telegram_bot.config import get_settings
 from telegram_bot.text import split_message
 
+# Seconds without progress. Telegram can take a while to answer after a large upload.
+UPLOAD_TIMEOUT = 300.0
+
 
 async def _call(
     method: str, data: dict, file: tuple[str, str, str] | None = None
 ) -> None:
     """Call a Bot API method as Markdown, then as plain text if Telegram rejects it."""
     url = f"https://api.telegram.org/bot{get_settings().telegram_bot_token}/{method}"
-    async with httpx.AsyncClient(timeout=None if file else 30.0) as client:
+    async with httpx.AsyncClient(timeout=UPLOAD_TIMEOUT if file else 30.0) as client:
 
         async def post(payload: dict) -> httpx.Response:
             if not file:

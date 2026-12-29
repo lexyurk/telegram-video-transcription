@@ -1,3 +1,4 @@
+import asyncio
 import io
 from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -144,3 +145,34 @@ async def test_download_tries_query_token_after_redirect_without_location(
         path = await download_audio("https://zoom.us/rec", "token")
     with open(path, "rb") as audio:
         assert audio.read() == b"audio"
+
+
+@pytest.mark.asyncio
+async def test_stalled_download_ends(monkeypatch):
+    monkeypatch.setattr("zoom_backend.zoom_client.DOWNLOAD_TIMEOUT", 0.2)
+
+    async def stall(reader, writer):
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nstart")
+        await reader.read()
+        writer.close()
+
+    async with await asyncio.start_server(stall, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(httpx.ReadTimeout):
+            async with asyncio.timeout(5):
+                await download_audio(f"http://127.0.0.1:{port}/rec", "token")
+
+
+@pytest.mark.asyncio
+async def test_metadata_is_requested_again_when_the_event_has_no_media():
+    webhook = {"recording_files": [VTT_FILE], "topic": "", "start_time": ""}
+    audio = {"file_type": "M4A", "download_url": "https://zoom.us/rec"}
+    fetch = AsyncMock(
+        side_effect=[httpx.ConnectTimeout("slow"), {"recording_files": [audio]}]
+    )
+    with (
+        patch.object(backend, "fetch_recording", fetch),
+        patch("asyncio.sleep", AsyncMock()),
+    ):
+        recording = await backend._load_recording("access", "uuid", webhook)
+    assert recording["recording_files"] == [audio]

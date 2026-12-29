@@ -23,7 +23,7 @@ run: ## Run the bot
 	uv run python main.py
 
 run-backend: ## Run the Zoom FastAPI backend
-	uv run uvicorn zoom_backend.app:app --host 0.0.0.0 --port 8080 --proxy-headers
+	uv run uvicorn zoom_backend.app:app --host 0.0.0.0 --port 8080 --proxy-headers --no-access-log
 
 clean: ## Remove caches (keeps temp/, which holds the databases)
 	rm -rf .pytest_cache .ruff_cache

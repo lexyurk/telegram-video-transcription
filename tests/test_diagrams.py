@@ -1,12 +1,17 @@
+import itertools
 import json
 import os
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import matplotlib.pyplot as plt
 import pytest
 
+from telegram_bot.services.diagram_data_extractor import DiagramDataExtractor
 from telegram_bot.services.diagram_service import DiagramService
-from telegram_bot.services.python_diagram_generator import _lay_out_tree
+from telegram_bot.services.python_diagram_generator import (
+    PythonDiagramGenerator,
+    _lay_out_tree,
+)
 
 VALID = {
     "flowchart": {
@@ -50,6 +55,85 @@ async def test_every_diagram_type_is_drawn(kind):
 async def test_no_diagram_is_invented_when_extraction_fails(kind):
     assert await _draw(kind, "Sorry, I cannot do that.") is None
     assert await _draw(kind, json.dumps(EMPTY[kind])) is None
+    assert plt.get_fignums() == []
+
+
+@pytest.mark.parametrize(
+    "kind,answer",
+    [
+        ("flowchart", {"nodes": [], "title": "Overview"}),
+        ("relationship", {"entities": "API", "relationships": []}),
+        ("timeline", {"events": [], "title": "Overview"}),
+        ("hierarchy", {"error": "No hierarchy was discussed"}),
+        ("chart", {"data": {"Latency": "unknown"}, "title": "Overview"}),
+        ("chart", ["Latency", 1]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_answers_without_data_are_not_drawn(kind, answer):
+    assert await _draw(kind, json.dumps(answer)) is None
+
+
+@pytest.mark.asyncio
+async def test_quoted_numbers_keep_their_values():
+    model = MagicMock()
+    answer = {"data": {"A": "100", "B": "20", "C": "unknown"}}
+    model.generate_text = AsyncMock(return_value=json.dumps(answer))
+    data, _ = await DiagramDataExtractor(model).extract_chart_data("text")
+    assert data == {"A": 100, "B": 20}
+
+
+@pytest.mark.parametrize(
+    "kind,answer",
+    [
+        (
+            "flowchart",
+            {"nodes": [{"id": 1}, {"id": 2, "label": 2}], "edges": [[1, 2], [1, 9]]},
+        ),
+        ("relationship", {"entities": [1], "relationships": [[1, "unlisted"]]}),
+        ("hierarchy", {"Costs $10 to $20": ["$\\bad{"]}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_unusual_labels_are_drawn(kind, answer):
+    path = await _draw(kind, json.dumps(answer))
+    assert path
+    os.remove(path)
+
+
+@pytest.mark.asyncio
+async def test_large_tree_labels_do_not_overlap():
+    tree = {
+        f"Group {i} with a long descriptive name": [
+            f"Item {j} with a very long name that needs two lines" for j in range(6)
+        ]
+        for i in range(12)
+    }
+    boxes = []
+
+    def measure(fig):
+        fig.tight_layout()
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        boxes.extend(
+            text.get_bbox_patch().get_window_extent(renderer)
+            for text in fig.axes[0].texts
+        )
+        return "path"
+
+    generator = PythonDiagramGenerator()
+    with patch.object(generator, "_save", measure):
+        await generator.create_hierarchy_diagram(tree)
+    assert len(boxes) == 12 * 7
+    assert not any(a.overlaps(b) for a, b in itertools.combinations(boxes, 2))
+
+
+@pytest.mark.asyncio
+async def test_failed_image_leaves_no_file_or_figure(tmp_path, monkeypatch):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    with patch.object(plt, "savefig", side_effect=ValueError):
+        assert await _draw("chart", json.dumps(VALID["chart"])) is None
+    assert list(tmp_path.iterdir()) == []
     assert plt.get_fignums() == []
 
 

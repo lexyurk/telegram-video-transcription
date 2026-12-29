@@ -1,10 +1,37 @@
 """AI-powered diagram data extractor for analyzing transcripts and extracting diagram data."""
 
 import json
+import math
 
 from loguru import logger
 
 from telegram_bot.services.ai_model import AIModel
+
+
+def _filled_list(data: dict, key: str) -> list:
+    """Return a list from the model's answer. Nothing to draw is an error."""
+    items = data.get(key)
+    if not isinstance(items, list) or not items:
+        raise ValueError(f"The model returned no {key}")
+    return items
+
+
+def _links(data: dict, key: str) -> list[tuple]:
+    """Return links as tuples whose first two items are text."""
+    return [
+        (str(link[0]), str(link[1]), *link[2:])
+        for link in data.get(key) or []
+        if isinstance(link, list) and len(link) >= 2
+    ]
+
+
+def _number(value: object) -> float | None:
+    """Read a number, also from text such as "100"."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 class DiagramDataExtractor:
@@ -19,8 +46,8 @@ class DiagramDataExtractor:
         result = (await self.ai_model.generate_text(prompt)).strip()
         result = result.removeprefix("```json").removeprefix("```").removesuffix("```")
         data = json.loads(result)
-        if not any(data.values()):
-            raise ValueError("The model found nothing to draw")
+        if not isinstance(data, dict):
+            raise ValueError("The model did not return a JSON object")
         return data
 
     async def analyze_transcript_for_diagram_type(self, transcript: str) -> str:
@@ -131,10 +158,14 @@ Technical Discussion Transcript:
 {transcript}"""
 
         data = await self._generate_json(base_prompt)
-        nodes = data["nodes"]
-        edges = data.get("edges", [])
-
-        formatted_edges = [tuple(edge) for edge in edges if len(edge) >= 2]
+        nodes = [
+            {**node, "id": str(node["id"]), "label": str(node.get("label", node["id"]))}
+            for node in _filled_list(data, "nodes")
+        ]
+        node_ids = {node["id"] for node in nodes}
+        formatted_edges = [
+            edge for edge in _links(data, "edges") if node_ids.issuperset(edge[:2])
+        ]
 
         logger.info(
             f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
@@ -195,10 +226,15 @@ Technical Discussion Transcript:
 {transcript}"""
 
         data = await self._generate_json(base_prompt)
-        entities = data["entities"]
-        relationships = data.get("relationships", [])
-
-        formatted_relationships = [tuple(rel) for rel in relationships if len(rel) >= 2]
+        formatted_relationships = _links(data, "relationships")
+        entities = [str(entity) for entity in _filled_list(data, "entities")]
+        # Relationships can name entities that the list lacks.
+        entities = list(
+            dict.fromkeys(
+                entities
+                + [name for link in formatted_relationships for name in link[:2]]
+            )
+        )
 
         logger.info(
             f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
@@ -254,7 +290,7 @@ Meeting Transcript:
 {transcript}"""
 
         data = await self._generate_json(base_prompt)
-        events = data["events"]
+        events = _filled_list(data, "events")
 
         logger.info(f"Extracted timeline: {len(events)} events")
         return events
@@ -321,6 +357,11 @@ Technical Discussion Transcript:
 
         data = await self._generate_json(base_prompt)
 
+        if not any(
+            isinstance(children, dict | list) and children for children in data.values()
+        ):
+            raise ValueError("The model returned no hierarchy")
+
         logger.info(f"Extracted hierarchy: {len(data)} root nodes")
         return data
 
@@ -371,9 +412,13 @@ Technical Discussion Transcript:
 {transcript}"""
 
         parsed_data = await self._generate_json(base_prompt)
-        chart_data = parsed_data["data"]
+        numbers = {
+            str(name): _number(value)
+            for name, value in (parsed_data.get("data") or {}).items()
+        }
+        chart_data = {k: v for k, v in numbers.items() if v is not None}
         if not chart_data:
-            raise ValueError("The model found no numbers to draw")
+            raise ValueError("The model returned no numbers")
         chart_type = parsed_data.get("chart_type", "bar")
 
         logger.info(

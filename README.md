@@ -74,13 +74,13 @@ The bot includes an intelligent speaker identification system:
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) package manager
-- **Node.js 18+** and **npm** (for diagram generation)
 - Telegram Bot Token (from [@BotFather](https://t.me/botfather))
 - **Telegram API Credentials** (from [my.telegram.org](https://my.telegram.org/auth)) - Required for large file downloads
 - [Deepgram API Key](https://deepgram.com/)
 - **AI Model API Key** (at least one required):
   - [Anthropic API Key](https://console.anthropic.com/) for Claude
   - [Google API Key](https://makersuite.google.com/app/apikey) for Gemini (used first when several keys are set)
+  - [OpenAI API Key](https://platform.openai.com/api-keys) for OpenAI models
 
 ## Installation
 

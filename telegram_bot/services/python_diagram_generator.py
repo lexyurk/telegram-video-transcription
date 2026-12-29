@@ -19,6 +19,8 @@ plt.switch_backend("Agg")
 # Set style
 plt.style.use("seaborn-v0_8")
 sns.set_palette("husl")
+# Show "$10 to $20" as written, not as a formula
+plt.rcParams["text.parse_math"] = False
 
 NODE_SIZES = {"database": 4500, "gateway": 4200, "external": 3800, "cache": 3500}
 
@@ -137,15 +139,19 @@ class PythonDiagramGenerator:
         """Write the figure to a PNG file and return the path."""
         fd, output_path = tempfile.mkstemp(prefix="diagram_", suffix=".png")
         os.close(fd)
-        plt.tight_layout()
-        plt.savefig(
-            output_path,
-            facecolor=self.colors["background"],
-            edgecolor="none",
-            bbox_inches="tight",
-            dpi=self.dpi,
-            format="png",
-        )
+        try:
+            plt.tight_layout()
+            plt.savefig(
+                output_path,
+                facecolor=self.colors["background"],
+                edgecolor="none",
+                bbox_inches="tight",
+                dpi=self.dpi,
+                format="png",
+            )
+        except Exception:
+            os.remove(output_path)
+            raise
         return output_path
 
     async def create_flowchart(
@@ -524,18 +530,22 @@ class PythonDiagramGenerator:
                     linewidth=1.5,
                     zorder=1,
                 )
-            # Shrink the text of tall trees so rows do not overlap
+            # Grow the image with the tree so that labels do not overlap
             rows = max(row for _, row in pos) + 1
-            font_size = max(5, min(13, 400 / rows))
+            columns = max(depth for depth, _ in pos) + 1
+            fig.set_size_inches(
+                max(self.figure_size[0], columns * 3.8),
+                max(self.figure_size[1], rows * 0.7),
+            )
             for label, (depth, row) in zip(labels, pos, strict=True):
                 color = plt.cm.Greens(max(0.15, 0.75 - depth * 0.2))
                 ax.text(
                     depth,
                     row,
-                    textwrap.fill(label, 28) if rows <= 25 else label[:40],
+                    textwrap.fill(label, 30, max_lines=2, placeholder="…"),
                     ha="center",
                     va="center",
-                    fontsize=font_size,
+                    fontsize=12,
                     fontweight="bold",
                     color="white" if depth == 0 else self.colors["text"],
                     bbox={
@@ -544,7 +554,7 @@ class PythonDiagramGenerator:
                         "edgecolor": self.colors["accent"],
                     },
                 )
-            ax.set_xlim(-0.5, max(depth for depth, _ in pos) + 0.5)
+            ax.set_xlim(-0.5, columns - 0.5)
             ax.set_ylim(rows, -1)
             ax.set_title(
                 title, fontsize=18, fontweight="bold", color=self.colors["text"], pad=25

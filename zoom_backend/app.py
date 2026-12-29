@@ -1,12 +1,11 @@
 import asyncio
-import base64
 import hashlib
 import hmac
 import json
 import re
 import time
 import urllib.parse
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -37,12 +36,27 @@ from zoom_backend.db import (
     upsert_meeting,
     upsert_user,
 )
+from zoom_backend.telegram_sender import (
+    send_long_message,
+    send_message,
+    send_telegram_audio,
+    send_telegram_document,
+)
+from zoom_backend.vtt import match_speaker_names, parse_vtt
+from zoom_backend.zoom_client import (
+    download_audio,
+    download_text,
+    fetch_participants,
+    fetch_recording,
+    pick_transcript_file,
+    request_tokens,
+)
 
 app = FastAPI(title="Zoom Integration Backend")
 
 
-def _double_encode_uuid(uuid: str) -> str:
-    return urllib.parse.quote(urllib.parse.quote(uuid, safe=""), safe="")
+# One attempt every 10 s while Zoom is still generating its transcript.
+TRANSCRIPT_ATTEMPTS = 6
 
 
 @app.on_event("startup")
@@ -86,14 +100,11 @@ async def zoom_callback(code: str, state: str) -> PlainTextResponse:
     except Exception:
         raise HTTPException(status_code=400, detail="bad state") from None
 
-    basic = base64.b64encode(
-        f"{settings.zoom_client_id}:{settings.zoom_client_secret}".encode()
-    ).decode()
     async with httpx.AsyncClient(timeout=20.0) as client:
-        tok = await client.post(
-            "https://zoom.us/oauth/token",
-            headers={"Authorization": f"Basic {basic}"},
-            data={
+        tok = await request_tokens(
+            client,
+            settings,
+            {
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": settings.zoom_redirect,
@@ -119,24 +130,18 @@ async def zoom_callback(code: str, state: str) -> PlainTextResponse:
         save_connection(
             conn, zoom_user["id"], user_id, tokens, email=zoom_user.get("email")
         )
-    try:
-        # Use Telegram ID as primary identifier, add Zoom info as properties
-        telegram_user_id = int(s["uid"])
-        analytics.identify(
-            tg_distinct_id(telegram_user_id),
-            {
-                "platform": "telegram",
-                "zoom_user_id": zoom_user.get("id"),
-                "zoom_email": zoom_user.get("email"),
-            },
-        )
-        analytics.capture(
-            tg_distinct_id(telegram_user_id),
-            "zoom_connected",
-            {"zoom_user_id": zoom_user.get("id")},
-        )
-    except Exception:
-        pass
+    distinct_id = tg_distinct_id(int(s["uid"]))
+    analytics.identify(
+        distinct_id,
+        {
+            "platform": "telegram",
+            "zoom_user_id": zoom_user.get("id"),
+            "zoom_email": zoom_user.get("email"),
+        },
+    )
+    analytics.capture(
+        distinct_id, "zoom_connected", {"zoom_user_id": zoom_user.get("id")}
+    )
 
     return PlainTextResponse("Zoom connected! You can close this window.")
 
@@ -155,7 +160,7 @@ def verify_signature(
         return False
     msg = f"v0:{ts}:{raw_body.decode()}".encode()
     digest = hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
-    return sig == f"v0={digest}"
+    return hmac.compare_digest(sig.encode(), f"v0={digest}".encode())
 
 
 @app.post("/webhooks/zoom")
@@ -226,18 +231,12 @@ async def zoom_webhook(request: Request, background_tasks: BackgroundTasks):
                     f.get("download_url"),
                 )
         if not chat_id:
-            try:
-                # Use Telegram ID if available, fallback to zoom_distinct_id for backward compatibility
-                distinct_id = (
-                    tg_distinct_id(telegram_user_id)
-                    if telegram_user_id
-                    else zoom_distinct_id(zoom_user_id)
-                )
-                analytics.capture(
-                    distinct_id, "zoom_recording_event_unlinked", {"event": event}
-                )
-            except Exception:
-                pass
+            _track(
+                telegram_user_id,
+                zoom_user_id,
+                "zoom_recording_event_unlinked",
+                {"event": event},
+            )
             return JSONResponse({"ok": True})
 
         # Enqueue background processing to respond fast to Zoom
@@ -251,21 +250,155 @@ async def zoom_webhook(request: Request, background_tasks: BackgroundTasks):
             obj.get("start_time"),
             telegram_user_id,  # Pass telegram_user_id to background task
         )
-        try:
-            # Use Telegram ID if available, fallback to zoom_distinct_id for backward compatibility
-            distinct_id = (
-                tg_distinct_id(telegram_user_id)
-                if telegram_user_id
-                else zoom_distinct_id(zoom_user_id)
-            )
-            analytics.capture(
-                distinct_id, "zoom_recording_event_received", {"event": event}
-            )
-        except Exception:
-            pass
+        _track(
+            telegram_user_id,
+            zoom_user_id,
+            "zoom_recording_event_received",
+            {"event": event},
+        )
         return JSONResponse({"ok": True})
 
     return JSONResponse({"ok": True})
+
+
+def _track(
+    telegram_user_id: int | None, zoom_user_id: str, event: str, properties: dict
+) -> None:
+    """Capture an event for the Telegram user, or the Zoom user if not linked."""
+    distinct_id = (
+        tg_distinct_id(telegram_user_id)
+        if telegram_user_id
+        else zoom_distinct_id(zoom_user_id)
+    )
+    analytics.capture(distinct_id, event, properties)
+
+
+async def _get_access_token(zoom_user_id: str) -> str | None:
+    """Return the user's access token, refreshed when about to expire."""
+    settings = get_settings()
+    with get_conn(settings.zoom_db_path) as conn:
+        connection = get_connection_by_zoom_user_id(conn, zoom_user_id)
+    if not connection:
+        return None
+    access_token = connection["access_token"]
+    expires_at = connection["expires_at"]
+    if expires_at and expires_at - time.time() < 30:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await request_tokens(
+                client,
+                settings,
+                {
+                    "grant_type": "refresh_token",
+                    "refresh_token": connection["refresh_token"],
+                },
+            )
+        if response.status_code == 200:
+            tokens = response.json()
+            with get_conn(settings.zoom_db_path) as conn:
+                update_tokens_by_zoom_user_id(conn, zoom_user_id, tokens)
+            access_token = tokens.get("access_token", access_token)
+    return access_token
+
+
+def _parse_zoom_time(value: str | None) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _offset_hint(
+    meeting_start: str | None, audio_start: str | None, cues: list[dict[str, Any]]
+) -> float | None:
+    """Estimate how many seconds after the VTT's zero the audio starts."""
+    meeting, audio = _parse_zoom_time(meeting_start), _parse_zoom_time(audio_start)
+    if meeting and audio:
+        return (audio - meeting).total_seconds()
+    first_cue = min(cue["start"] for cue in cues)
+    return first_cue if first_cue > 60.0 else None
+
+
+async def _names_from_zoom_transcript(
+    recording: dict[str, Any],
+    audio: dict[str, Any],
+    segments: list[dict[str, Any]],
+    access_token: str,
+    meeting_uuid: str,
+) -> dict[str, str]:
+    """Map speakers to names from Zoom's own transcript.
+
+    Zoom can publish the transcript after the audio, so wait up to ~50 s for it.
+    """
+    for attempt in range(1, TRANSCRIPT_ATTEMPTS + 1):
+        token = recording.get("download_access_token") or access_token
+        file = pick_transcript_file(recording.get("recording_files", []))
+        text = (
+            await download_text(file.get("download_url", ""), token) if file else None
+        )
+        cues = parse_vtt(text) if text else []
+        if cues:
+            hint = _offset_hint(
+                recording.get("start_time"), audio.get("recording_start"), cues
+            )
+            names = match_speaker_names(segments, cues, hint)
+            logger.info("Matched {} speakers to {} VTT cues", len(names), len(cues))
+            return names
+        if attempt < TRANSCRIPT_ATTEMPTS:
+            logger.info(
+                "Zoom transcript not ready ({}/{})", attempt, TRANSCRIPT_ATTEMPTS
+            )
+            await asyncio.sleep(10)
+            try:
+                recording = await fetch_recording(access_token, meeting_uuid)
+            except httpx.HTTPError as e:
+                logger.warning("Re-fetch recording files failed: {}", e)
+    return {}
+
+
+async def _apply_speaker_names(
+    transcript: str,
+    recording: dict[str, Any],
+    audio: dict[str, Any],
+    segments: list[dict[str, Any]],
+    access_token: str,
+    meeting_uuid: str,
+) -> tuple[str, list[str]]:
+    """Label speakers from the Zoom transcript, else from the participant list."""
+    speakers = SpeakerIdentificationService()
+    matched = await _names_from_zoom_transcript(
+        recording, audio, segments, access_token, meeting_uuid
+    )
+    if matched:
+        matched = speakers.disambiguate_speaker_names(matched)
+        return speakers.replace_speaker_labels(transcript, matched), list(
+            matched.values()
+        )
+    participants = await fetch_participants(access_token, meeting_uuid)
+    if participants:
+        transcript = await speakers.process_transcript_with_speaker_names(
+            transcript, external_candidate_names=participants
+        )
+    return transcript, participants
+
+
+async def _load_recording(
+    access_token: str, meeting_uuid: str, fallback: dict[str, Any]
+) -> dict[str, Any]:
+    """Fetch the recording, or use the webhook's copy if the API fails."""
+    for _ in range(2):
+        try:
+            return await fetch_recording(access_token, meeting_uuid)
+        except httpx.HTTPStatusError as e:
+            logger.error(
+                "Fetching recording failed: status={} body={}",
+                e.response.status_code,
+                e.response.text,
+            )
+            if fallback["recording_files"]:
+                return fallback
+            await asyncio.sleep(5)
+    return fallback
 
 
 async def process_recording(
@@ -277,672 +410,98 @@ async def process_recording(
     start_time: str | None = None,
     telegram_user_id: int | None = None,
 ) -> None:
-    settings = get_settings()
-    # get fresh tokens (no refresh implemented yet)
-    with get_conn(settings.zoom_db_path) as conn:
-        conn_row = get_connection_by_zoom_user_id(conn, zoom_user_id)
-        if not conn_row:
-            return
-        access_token = conn_row["access_token"]
-        refresh_token = conn_row["refresh_token"]
-        expires_at = (
-            int(conn_row["expires_at"]) if conn_row["expires_at"] is not None else 0
-        )
-
-    # Refresh token if expired/near expiry
-    if expires_at and expires_at - int(time.time()) < 30:
-        basic = base64.b64encode(
-            f"{settings.zoom_client_id}:{settings.zoom_client_secret}".encode()
-        ).decode()
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                "https://zoom.us/oauth/token",
-                headers={"Authorization": f"Basic {basic}"},
-                data={"grant_type": "refresh_token", "refresh_token": refresh_token},
-            )
-            if resp.status_code == 200:
-                new_tokens = resp.json()
-                with get_conn(settings.zoom_db_path) as conn:
-                    update_tokens_by_zoom_user_id(conn, zoom_user_id, new_tokens)
-                access_token = new_tokens.get("access_token", access_token)
-
-    async def fetch_recording_files(
-        access_token: str, meeting_uuid: str
-    ) -> dict[str, Any]:
-        uid = _double_encode_uuid(meeting_uuid)
-        url = f"https://api.zoom.us/v2/meetings/{uid}/recordings"
-        params = {"include_fields": "download_access_token", "ttl": "60"}
-        async with httpx.AsyncClient(timeout=30.0) as c:
-            r = await c.get(
-                url, headers={"Authorization": "Bearer " + access_token}, params=params
-            )
-            r.raise_for_status()
-            return r.json()
-
-    async def fetch_meeting_participants(
-        access_token: str, meeting_uuid: str
-    ) -> list[str]:
-        """
-        Fetch participants for the meeting from Zoom to use their display names as speaker labels.
-        We'll try two endpoints: participants (past meeting) and fallback to recording participants.
-        Names are returned as a list preserving API order.
-        """
-        uid = _double_encode_uuid(meeting_uuid)
-        names: list[str] = []
-        async with httpx.AsyncClient(timeout=30.0) as c:
-            # Try past meeting participants
-            try:
-                url1 = f"https://api.zoom.us/v2/past_meetings/{uid}/participants"
-                r1 = await c.get(
-                    url1, headers={"Authorization": "Bearer " + access_token}
-                )
-                if r1.status_code == 200:
-                    js = r1.json()
-                    for p in js.get("participants", []) or []:
-                        nm = (p.get("name") or p.get("user_name") or "").strip()
-                        if nm:
-                            names.append(nm)
-            except Exception:
-                pass
-            # Fallback to recording participants list
-            if not names:
-                try:
-                    url2 = f"https://api.zoom.us/v2/meetings/{uid}/recordings"
-                    r2 = await c.get(
-                        url2, headers={"Authorization": "Bearer " + access_token}
-                    )
-                    if r2.status_code == 200:
-                        js2 = r2.json()
-                        for p in js2.get("participants", []) or []:
-                            nm = (p.get("name") or p.get("user_name") or "").strip()
-                            if nm:
-                                names.append(nm)
-                except Exception:
-                    pass
-        # De-duplicate while preserving order
-        seen = set()
-        uniq = []
-        for nm in names:
-            if nm not in seen:
-                seen.add(nm)
-                uniq.append(nm)
-        return uniq
-
-    async def download_audio(download_url: str, token: str) -> str:
-        import pathlib
-        import tempfile
-
-        async with httpx.AsyncClient(timeout=None, follow_redirects=False) as c:
-            # Try both header and query param strategies, handle up to 5 redirects
-            candidate_urls = [download_url]
-            candidate_urls.append(
-                f"{download_url}{'&' if '?' in download_url else '?'}access_token={token}"
-            )
-
-            for candidate in candidate_urls:
-                url = candidate
-                headers = (
-                    {"Authorization": f"Bearer {token}"}
-                    if candidate is download_url
-                    else {}
-                )
-                for _ in range(5):
-                    r = await c.get(url, headers=headers)
-                    if r.status_code == 200:
-                        fd, path = tempfile.mkstemp(suffix=".m4a")
-                        pathlib.Path(path).write_bytes(r.content)
-                        return path
-                    if r.status_code in (301, 302, 303, 307, 308):
-                        loc = r.headers.get("location")
-                        logger.info("Following redirect {} -> {}", r.status_code, loc)
-                        if not loc:
-                            break
-                        # On cross-host redirect, drop Authorization header for safety
-                        try:
-                            orig_host = httpx.URL(url).host
-                            new_host = httpx.URL(loc).host
-                        except Exception:
-                            orig_host = new_host = None
-                        if orig_host != new_host:
-                            headers = {}
-                        url = loc
-                        continue
-                    if r.status_code in (401, 403):
-                        # Try next candidate strategy
-                        break
-                    # Other errors
-                    r.raise_for_status()
-            # If all attempts failed, raise an informative error
-            raise HTTPException(
-                status_code=502,
-                detail="Failed to download recording after redirects and auth strategies",
-            )
-
-    def _pick_transcript_file(recording_files: list) -> dict[str, Any] | None:
-        """
-        Pick the best available transcript/CC file from Zoom recording files.
-        Preference order: TRANSCRIPT -> CC -> VTT extension -> TIMELINE (last resort).
-        """
-        if not recording_files:
-            return None
-
-        # Normalize keys
-        def file_type(f: dict[str, Any]) -> str:
-            return (f.get("file_type") or f.get("recording_type") or "").upper()
-
-        # Priority picks
-        for prefer in ("TRANSCRIPT", "CC"):
-            for f in recording_files:
-                if file_type(f) == prefer:
-                    return f
-        # Extension-based fallback
-        for f in recording_files:
-            url = f.get("download_url", "")
-            if url.lower().endswith(".vtt"):
-                return f
-        # Last resort: timeline
-        for f in recording_files:
-            if file_type(f) == "TIMELINE":
-                return f
-        return None
-
-    async def _download_text(download_url: str, token: str) -> str | None:
-        """Download a small text-like resource (e.g., VTT/TRANSCRIPT) using Zoom access token."""
-        try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as c:
-                # Try header auth first (follow redirects automatically)
-                r = await c.get(
-                    download_url, headers={"Authorization": f"Bearer {token}"}
-                )
-                if r.status_code == 200:
-                    return r.text
-                # Try query param
-                r2 = await c.get(
-                    f"{download_url}{'&' if '?' in download_url else '?'}access_token={token}"
-                )
-                if r2.status_code == 200:
-                    return r2.text
-        except Exception:
-            pass
-        return None
-
-    def _parse_vtt_time(ts: str) -> float | None:
-        try:
-            # Support HH:MM:SS.mmm or MM:SS.mmm
-            parts = ts.split(":")
-            if len(parts) == 3:
-                h, m, s = parts
-                sec = float(s)
-                return int(h) * 3600 + int(m) * 60 + sec
-            if len(parts) == 2:
-                m, s = parts
-                sec = float(s)
-                return int(m) * 60 + sec
-            return None
-        except Exception:
-            return None
-
-    def _parse_vtt(vtt_text: str) -> list[dict[str, Any]]:
-        """
-        Minimal VTT parser that extracts cues with start/end and text.
-        Attempts to extract a speaker name if cue text begins with "Name:".
-        Returns list of {start: float, end: float, text: str, name: Optional[str]}
-        """
-        segments: list[dict[str, Any]] = []
-        if not vtt_text:
-            return segments
-        lines = vtt_text.splitlines()
-        i = 0
-        # Skip WEBVTT header if present
-        if i < len(lines) and lines[i].strip().upper().startswith("WEBVTT"):
-            i += 1
-        # Accept HH:MM:SS.mmm or MM:SS.mmm on either side
-        time_pat = re.compile(
-            r"^((?:\d{2}:)?\d{2}:\d{2}\.\d{3})\s+-->\s+((?:\d{2}:)?\d{2}:\d{2}\.\d{3})"
-        )
-        while i < len(lines):
-            line = lines[i].strip()
-            i += 1
-            if not line:
-                continue
-            # Optional cue id line (numeric or any)
-            if not time_pat.match(line) and i < len(lines):
-                # Peek next; if next is time, treat this as cue id and continue
-                if not time_pat.match(lines[i].strip() if i < len(lines) else ""):
-                    # Skip until time line
-                    continue
-                else:
-                    line = lines[i].strip()
-                    i += 1
-            m = time_pat.match(line)
-            if not m:
-                continue
-            start = _parse_vtt_time(m.group(1))
-            end = _parse_vtt_time(m.group(2))
-            text_lines: list[str] = []
-            while i < len(lines) and lines[i].strip():
-                text_lines.append(lines[i].rstrip())
-                i += 1
-            # Skip the blank line after cue
-            while i < len(lines) and not lines[i].strip():
-                i += 1
-            name: str | None = None
-            text = " ".join(t.strip() for t in text_lines if t.strip()).strip()
-            # Zoom often prefixes speaker with ">> Name:" - strip leading chevrons
-            if text.startswith(">"):
-                text = re.sub(r"^\s*>+\s*", "", text)
-            # Extract name in format "Name: rest"
-            mname = re.match(r"^([^:]{1,60}):\s*(.*)$", text)
-            if mname:
-                candidate = mname.group(1).strip()
-                rest = mname.group(2).strip()
-                # Avoid generic diarization labels like Speaker 0
-                if not re.match(
-                    r"^(?:Speaker|Спикер)\s*\d+$", candidate, re.IGNORECASE
-                ):
-                    name = candidate
-                    text = rest
-            if start is not None and end is not None:
-                segments.append(
-                    {"start": start, "end": end, "text": text, "name": name}
-                )
-        return segments
-
-    def _interval_overlap(
-        a_start: float, a_end: float, b_start: float, b_end: float
-    ) -> float:
-        return max(0.0, min(a_end, b_end) - max(a_start, b_start))
-
-    def _align_names_by_overlap(
-        diar_segments: list[dict[str, Any]],
-        vtt_segments: list[dict[str, Any]],
-        offset_seconds: float = 0.0,
-    ) -> dict[str, str]:
-        """
-        For each diarized segment (with 'speaker', 'start', 'end'), find overlapping VTT cues that have a 'name'.
-        Accumulate overlap durations per (speaker_id -> name) and pick the name with the most overlap.
-        Returns mapping {speaker_id_str: name}.
-        """
-        if not diar_segments or not vtt_segments:
-            return {}
-        # Build name overlap per speaker
-        per_speaker: dict[int, dict[str, float]] = {}
-        for seg in diar_segments:
-            s_id = int(seg.get("speaker", 0))
-            s_start = float(seg.get("start", 0.0)) + offset_seconds
-            s_end = float(seg.get("end", 0.0)) + offset_seconds
-            if s_end <= s_start:
-                continue
-            name_to_dur = per_speaker.setdefault(s_id, {})
-            for cue in vtt_segments:
-                name = cue.get("name")
-                if not name:
-                    continue
-                c_start = float(cue.get("start", 0.0))
-                c_end = float(cue.get("end", 0.0))
-                if c_end <= c_start:
-                    continue
-                ov = _interval_overlap(s_start, s_end, c_start, c_end)
-                if ov > 0:
-                    name_to_dur[name] = name_to_dur.get(name, 0.0) + ov
-        # Pick best name per speaker
-        mapping: dict[str, str] = {}
-        for s_id, name_durs in per_speaker.items():
-            if not name_durs:
-                continue
-            best_name = max(name_durs.items(), key=lambda x: x[1])[0]
-            mapping[str(s_id)] = best_name
-        return mapping
-
-    def _align_with_offset_search(
-        diar_segments: list[dict[str, Any]],
-        vtt_segments: list[dict[str, Any]],
-        center_offset_seconds: float | None = None,
-    ) -> dict[str, str]:
-        """
-        Try multiple offsets to account for differences between Zoom transcript time origin and audio-only file.
-        Searches offsets in [-30s, +30s] with 0.5s step and picks mapping with maximum total overlap.
-        """
-        if not diar_segments or not vtt_segments:
-            return {}
-        best_mapping: dict[str, str] = {}
-        best_score = 0.0
-
-        # Define search window
-        if center_offset_seconds is None:
-            start_off = -30.0
-            end_off = 30.0
-        else:
-            # Search ±120s around the hint
-            start_off = center_offset_seconds - 120.0
-            end_off = center_offset_seconds + 120.0
-        # Use actual overlap sum as score
-        off = start_off
-        while off <= end_off:
-            mp = _align_names_by_overlap(
-                diar_segments, vtt_segments, offset_seconds=off
-            )
-            # Compute total overlap for this mapping
-            total_overlap = 0.0
-            if mp:
-                # Sum overlap for chosen name per speaker
-                for seg in diar_segments:
-                    s_id = str(int(seg.get("speaker", 0)))
-                    name = mp.get(s_id)
-                    if not name:
-                        continue
-                    s_start = float(seg.get("start", 0.0)) + off
-                    s_end = float(seg.get("end", 0.0)) + off
-                    for cue in vtt_segments:
-                        if cue.get("name") != name:
-                            continue
-                        c_start = float(cue.get("start", 0.0))
-                        c_end = float(cue.get("end", 0.0))
-                        total_overlap += _interval_overlap(
-                            s_start, s_end, c_start, c_end
-                        )
-            if total_overlap > best_score and mp:
-                best_score = total_overlap
-                best_mapping = mp
-            # step 1.0 seconds
-            off += 1.0
-        return best_mapping
-
-    data: dict[str, Any] = {}
-    files: list = []
-    # Try up to 2 attempts; fallback to webhook payload if API errors
-    for attempt in range(2):
-        try:
-            data = await fetch_recording_files(access_token, meeting_uuid)
-            files = data.get("recording_files", [])
-            break
-        except httpx.HTTPStatusError as e:
-            # Log response text for diagnostics
-            err_text = e.response.text if e.response is not None else str(e)
-            logger.error(
-                "fetch_recording_files failed (attempt {}): status={} body={}",
-                attempt + 1,
-                getattr(e.response, "status_code", "?"),
-                err_text,
-            )
-            if recording_files_from_event:
-                files = recording_files_from_event
-                data = {"topic": topic or "", "start_time": start_time or ""}
-                break
-            # brief backoff before retry
-            await asyncio.sleep(5)
-
+    """Send a Zoom recording to Telegram with its transcript and summary."""
+    access_token = await _get_access_token(zoom_user_id)
+    if not access_token:
+        return
+    recording = await _load_recording(
+        access_token,
+        meeting_uuid,
+        {
+            "recording_files": recording_files_from_event or [],
+            "topic": topic or "",
+            "start_time": start_time or "",
+        },
+    )
+    files = recording.get("recording_files", [])
     if not files:
         logger.error("No recording files found for meeting {}", meeting_uuid)
         return
-    audio = (
-        next((f for f in files if f.get("recording_type") == "audio_only"), None)
-        or files[0]
+    audio = next(
+        (f for f in files if f.get("recording_type") == "audio_only"), files[0]
     )
-    token = data.get("download_access_token") or access_token
-    path = await download_audio(audio["download_url"], token)
+    path = await download_audio(
+        audio["download_url"], recording.get("download_access_token") or access_token
+    )
+
+    def track(event: str, properties: dict | None = None) -> None:
+        _track(telegram_user_id, zoom_user_id, event, properties or {})
+
+    track("zoom_recording_audio_downloaded", {"meeting_uuid": meeting_uuid})
+    topic, start_time = recording.get("topic", ""), recording.get("start_time", "")
+    await send_telegram_audio(
+        chat_id,
+        path,
+        f"✅ Zoom recording processed\nTopic: {topic}\nStart: {start_time}",
+    )
+
     try:
-        # Use Telegram ID if available, fallback to zoom_distinct_id for backward compatibility
-        distinct_id = (
-            tg_distinct_id(telegram_user_id)
-            if telegram_user_id
-            else zoom_distinct_id(zoom_user_id)
+        transcript, segments = await TranscriptionService().transcribe_with_segments(
+            path
         )
-        analytics.capture(
-            distinct_id,
-            "zoom_recording_audio_downloaded",
-            {"meeting_uuid": meeting_uuid},
-        )
-    except Exception:
-        pass
-
-    caption = f"✅ Zoom recording processed\nTopic: {data.get('topic', '')}\nStart: {data.get('start_time', '')}"
-    await send_telegram_audio(chat_id, path, caption)
-
-    # Process transcript and summary using existing services
-    try:
-        transcription_service = TranscriptionService()
-        summarization_service = SummarizationService()
-        speaker_service = SpeakerIdentificationService()
-        file_service = FileService()
-
-        (
-            transcript,
-            diar_segments,
-        ) = await transcription_service.transcribe_with_segments(path)
-        if transcript:
-            try:
-                distinct_id = (
-                    tg_distinct_id(telegram_user_id)
-                    if telegram_user_id
-                    else zoom_distinct_id(zoom_user_id)
-                )
-                analytics.capture(
-                    distinct_id,
-                    "zoom_recording_transcribed",
-                    {"chars": len(transcript or "")},
-                )
-            except Exception:
-                pass
-            # Try Zoom cloud transcript alignment first (retry briefly if transcript not ready yet)
-            aligned_mapping: dict[str, str] = {}
-            try:
-                logger.info(
-                    "Attempting Zoom transcript alignment for meeting {}",
-                    meeting_uuid[:10],
-                )
-                max_tries = (
-                    6  # ~60 seconds total if transcript is still being generated
-                )
-                for attempt in range(1, max_tries + 1):
-                    tfile = _pick_transcript_file(files)
-                    if tfile:
-                        logger.info("Found transcript/CC file on attempt {}", attempt)
-                        vtt_text = await _download_text(
-                            tfile.get("download_url", ""), token
-                        )
-                        if vtt_text:
-                            vtt_segments = _parse_vtt(vtt_text)
-                            logger.info("Parsed {} VTT cues", len(vtt_segments))
-                            if vtt_segments:
-                                # Try direct alignment and with offset search; center search around offset hint if available
-                                offset_hint: float | None = None
-                                try:
-                                    # Prefer difference between audio recording start and meeting start
-                                    meeting_start_iso = (
-                                        data.get("start_time") or start_time or ""
-                                    )
-                                    audio_start_iso = (audio or {}).get(
-                                        "recording_start"
-                                    ) or ""
-                                    if meeting_start_iso and audio_start_iso:
-                                        from datetime import datetime
-
-                                        def _parse_iso(s: str) -> float | None:
-                                            try:
-                                                dt = datetime.fromisoformat(
-                                                    s.replace("Z", "+00:00")
-                                                )
-                                                return dt.replace(
-                                                    tzinfo=dt.tzinfo or UTC
-                                                ).timestamp()
-                                            except Exception:
-                                                return None
-
-                                        mt = _parse_iso(meeting_start_iso)
-                                        at = _parse_iso(audio_start_iso)
-                                        if mt is not None and at is not None:
-                                            offset_hint = at - mt
-                                    # Fallback: if VTT cues start far from zero, use that as hint
-                                    if offset_hint is None and vtt_segments:
-                                        try:
-                                            first_cue_start = float(
-                                                min(
-                                                    c.get("start", 0.0)
-                                                    for c in vtt_segments
-                                                )
-                                            )
-                                            if first_cue_start > 60.0:
-                                                offset_hint = first_cue_start
-                                        except Exception:
-                                            pass
-                                except Exception:
-                                    pass
-                                aligned_mapping = _align_names_by_overlap(
-                                    diar_segments or [], vtt_segments
-                                )
-                                if not aligned_mapping:
-                                    aligned_mapping = _align_with_offset_search(
-                                        diar_segments or [],
-                                        vtt_segments,
-                                        center_offset_seconds=offset_hint,
-                                    )
-                                logger.info(
-                                    "Aligned {} speakers via overlap",
-                                    len(aligned_mapping),
-                                )
-                                break
-                    if attempt < max_tries:
-                        logger.info(
-                            "Transcript not ready yet; retrying ({}/{})...",
-                            attempt,
-                            max_tries,
-                        )
-                        await asyncio.sleep(10)
-                        try:
-                            data = await fetch_recording_files(
-                                access_token, meeting_uuid
-                            )
-                            files = data.get("recording_files", [])
-                            token = data.get("download_access_token") or token
-                        except Exception as e2:
-                            logger.warning(f"Re-fetch recording files failed: {e2}")
-                if aligned_mapping:
-                    try:
-                        aligned_mapping = speaker_service._disambiguate_speaker_names(
-                            aligned_mapping
-                        )  # type: ignore[attr-defined]
-                    except Exception:
-                        pass
-                    transcript = speaker_service.replace_speaker_labels(
-                        transcript, aligned_mapping
-                    )
-            except Exception as e:
-                logger.warning(f"Zoom transcript alignment failed: {e}")
-
-            # Try applying Zoom participant names to the transcript before saving
-            zoom_names: list[str] = list(
-                dict.fromkeys(name for name in aligned_mapping.values() if name)
-            )
-            if not zoom_names:
-                try:
-                    zoom_names = await fetch_meeting_participants(
-                        access_token, meeting_uuid
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to fetch Zoom participants: {e}")
-                if zoom_names:
-                    try:
-                        transcript = (
-                            await speaker_service.process_transcript_with_speaker_names(
-                                transcript,
-                                external_candidate_names=zoom_names,
-                                prefer_external=True,
-                            )
-                        )
-                    except Exception as e:
-                        logger.warning(f"Failed to apply Zoom speaker names: {e}")
-            # Save and send transcript file with date header
-            timestamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
-            transcript_filename = f"transcript_{timestamp}.txt"
-
-            # Add recording date to transcript
-            recording_date_str = None
-            if data.get("start_time"):
-                try:
-                    from datetime import datetime
-
-                    start_dt = datetime.fromisoformat(
-                        data["start_time"].replace("Z", "+00:00")
-                    )
-                    recording_date_str = start_dt.strftime("%B %d, %Y at %H:%M")
-                    transcript_with_date = (
-                        f"Recording Date: {recording_date_str}\n\n{transcript}"
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to parse Zoom start_time: {e}")
-                    transcript_with_date = transcript
-            else:
-                transcript_with_date = transcript
-
-            transcript_file_path = await file_service.create_text_file(
-                transcript_with_date, transcript_filename
-            )
-            await send_telegram_document(
-                chat_id,
-                transcript_file_path,
-                f"📄 Transcript from Zoom: {data.get('topic', '')}",
-            )
-
-            # Create and send summary with date
-            summary = await summarization_service.create_summary_with_action_points(
-                transcript, recording_date=recording_date_str
-            )
-            if summary:
-                await send_long_message(
-                    chat_id, f"📋 *Summary & Action Points*\n\n{summary}"
-                )
-                try:
-                    distinct_id = (
-                        tg_distinct_id(telegram_user_id)
-                        if telegram_user_id
-                        else zoom_distinct_id(zoom_user_id)
-                    )
-                    analytics.capture(
-                        distinct_id,
-                        "zoom_summary_succeeded",
-                        {"chars": len(summary or "")},
-                    )
-                except Exception:
-                    pass
-
-            # Forward to bridge chat if configured
-            await forward_to_bridge(
-                zoom_user_id=zoom_user_id,
-                topic=data.get("topic", "Unknown"),
-                transcript_with_date=transcript_with_date,
-                summary=summary,
-                recording_date=recording_date_str,
-                meeting_uuid=meeting_uuid,
-                participants=zoom_names,
-            )
-        else:
+        if not transcript:
             await send_message(
                 chat_id, "⚠️ Could not create transcript from Zoom recording."
             )
-            try:
-                distinct_id = (
-                    tg_distinct_id(telegram_user_id)
-                    if telegram_user_id
-                    else zoom_distinct_id(zoom_user_id)
-                )
-                analytics.capture(distinct_id, "zoom_transcription_failed")
-            except Exception:
-                pass
-    except Exception as e:
-        # Best-effort; continue even if summarization fails
-        await send_message(chat_id, f"⚠️ Post-processing error: {e}")
+            track("zoom_transcription_failed")
+            return
+        track("zoom_recording_transcribed", {"chars": len(transcript)})
+        participants: list[str] = []
         try:
-            distinct_id = (
-                tg_distinct_id(telegram_user_id)
-                if telegram_user_id
-                else zoom_distinct_id(zoom_user_id)
+            transcript, participants = await _apply_speaker_names(
+                transcript, recording, audio, segments, access_token, meeting_uuid
             )
-            analytics.capture(
-                distinct_id, "zoom_processing_error", {"error": str(e)[:200]}
+        except Exception as e:
+            # Names are optional. Still deliver the transcript.
+            logger.warning("Failed to apply Zoom speaker names: {}", e)
+
+        started_at = _parse_zoom_time(start_time)
+        recording_date = started_at and started_at.strftime("%B %d, %Y at %H:%M")
+        dated_transcript = (
+            f"Recording Date: {recording_date}\n\n{transcript}"
+            if recording_date
+            else transcript
+        )
+        timestamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+        transcript_path = await FileService().create_text_file(
+            dated_transcript, f"transcript_{timestamp}.txt"
+        )
+        await send_telegram_document(
+            chat_id, transcript_path, f"📄 Transcript from Zoom: {topic}"
+        )
+
+        summary = await SummarizationService().create_summary_with_action_points(
+            transcript, recording_date=recording_date
+        )
+        if summary:
+            await send_long_message(
+                chat_id, f"📋 *Summary & Action Points*\n\n{summary}"
             )
-        except Exception:
-            pass
+            track("zoom_summary_succeeded", {"chars": len(summary)})
+
+        await forward_to_bridge(
+            zoom_user_id=zoom_user_id,
+            topic=recording.get("topic", "Unknown"),
+            transcript_with_date=dated_transcript,
+            summary=summary,
+            recording_date=recording_date,
+            meeting_uuid=meeting_uuid,
+            participants=participants,
+        )
+    except Exception as e:
+        logger.exception("Processing Zoom recording {} failed", meeting_uuid)
+        await send_message(chat_id, f"⚠️ Post-processing error: {e}")
+        track("zoom_processing_error", {"error": str(e)[:200]})
 
 
 async def forward_to_bridge(
@@ -1002,91 +561,6 @@ async def forward_to_bridge(
         logger.warning(
             "Failed to forward to bridge for zoom_user {}: {}", zoom_user_id, e
         )
-
-
-async def send_telegram_audio(chat_id: int, path: str, caption: str) -> None:
-    import httpx
-
-    settings = get_settings()
-    token = settings.telegram_bot_token
-    api = f"https://api.telegram.org/bot{token}/sendAudio"
-    files = {"audio": open(path, "rb")}
-    data = {"chat_id": chat_id, "caption": caption, "parse_mode": "Markdown"}
-    async with httpx.AsyncClient(timeout=None) as c:
-        try:
-            r = await c.post(api, data=data, files=files)
-            r.raise_for_status()
-        except httpx.HTTPStatusError as e:
-            # Fallback to plain text if markdown parsing fails
-            if e.response is not None and e.response.status_code == 400:
-                data_fallback = {"chat_id": chat_id, "caption": caption}
-                r = await c.post(api, data=data_fallback, files=files)
-                r.raise_for_status()
-            else:
-                raise
-
-
-async def send_telegram_document(chat_id: int, path: str, caption: str) -> None:
-    import httpx
-
-    settings = get_settings()
-    token = settings.telegram_bot_token
-    api = f"https://api.telegram.org/bot{token}/sendDocument"
-    files = {"document": open(path, "rb")}
-    data = {"chat_id": chat_id, "caption": caption, "parse_mode": "Markdown"}
-    async with httpx.AsyncClient(timeout=None) as c:
-        try:
-            r = await c.post(api, data=data, files=files)
-            r.raise_for_status()
-        except httpx.HTTPStatusError as e:
-            if e.response is not None and e.response.status_code == 400:
-                data_fallback = {"chat_id": chat_id, "caption": caption}
-                r = await c.post(api, data=data_fallback, files=files)
-                r.raise_for_status()
-            else:
-                raise
-
-
-async def send_message(chat_id: int, text: str) -> None:
-    import httpx
-
-    settings = get_settings()
-    token = settings.telegram_bot_token
-    api = f"https://api.telegram.org/bot{token}/sendMessage"
-    data = {"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}
-    async with httpx.AsyncClient(timeout=30.0) as c:
-        try:
-            r = await c.post(api, data=data)
-            r.raise_for_status()
-        except httpx.HTTPStatusError as e:
-            if e.response is not None and e.response.status_code == 400:
-                data_fallback = {"chat_id": chat_id, "text": text}
-                r = await c.post(api, data=data_fallback)
-                r.raise_for_status()
-            else:
-                raise
-
-
-def _split_message(message: str, max_length: int = 4000) -> list[str]:
-    if len(message) <= max_length:
-        return [message]
-    chunks: list[str] = []
-    current_chunk = ""
-    for line in message.split("\n"):
-        if len(current_chunk) + len(line) + 1 <= max_length:
-            current_chunk += line + "\n"
-        else:
-            if current_chunk:
-                chunks.append(current_chunk.rstrip())
-            current_chunk = line + "\n"
-    if current_chunk:
-        chunks.append(current_chunk.rstrip())
-    return chunks
-
-
-async def send_long_message(chat_id: int, text: str) -> None:
-    for chunk in _split_message(text):
-        await send_message(chat_id, chunk)
 
 
 @app.post("/webhooks/zoom/deauth")

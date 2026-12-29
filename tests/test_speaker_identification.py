@@ -91,7 +91,7 @@ John (2): Good to see you John!"""
         service = SpeakerIdentificationService(ai_model=mock_ai_model)
 
         speaker_names = {"0": "Alexander", "1": "Mary", "2": "Bob"}
-        result = service._disambiguate_speaker_names(speaker_names)
+        result = service.disambiguate_speaker_names(speaker_names)
 
         # Should return original names unchanged
         assert result == speaker_names
@@ -102,7 +102,7 @@ John (2): Good to see you John!"""
         service = SpeakerIdentificationService(ai_model=mock_ai_model)
 
         speaker_names = {}
-        result = service._disambiguate_speaker_names(speaker_names)
+        result = service.disambiguate_speaker_names(speaker_names)
 
         assert result == {}
 
@@ -112,7 +112,7 @@ John (2): Good to see you John!"""
         service = SpeakerIdentificationService(ai_model=mock_ai_model)
 
         speaker_names = {"0": "John", "1": "Mary", "2": "John", "3": "Bob"}
-        result = service._disambiguate_speaker_names(speaker_names)
+        result = service.disambiguate_speaker_names(speaker_names)
 
         expected = {"0": "John (1)", "1": "Mary", "2": "John (2)", "3": "Bob"}
         assert result == expected
@@ -123,7 +123,7 @@ John (2): Good to see you John!"""
         service = SpeakerIdentificationService(ai_model=mock_ai_model)
 
         speaker_names = {"0": "John", "1": "Mary", "2": "John", "3": "Mary", "4": "Bob"}
-        result = service._disambiguate_speaker_names(speaker_names)
+        result = service.disambiguate_speaker_names(speaker_names)
 
         expected = {
             "0": "John (1)",
@@ -140,7 +140,7 @@ John (2): Good to see you John!"""
         service = SpeakerIdentificationService(ai_model=mock_ai_model)
 
         speaker_names = {"0": "John", "1": "John", "2": "John"}
-        result = service._disambiguate_speaker_names(speaker_names)
+        result = service.disambiguate_speaker_names(speaker_names)
 
         expected = {"0": "John (1)", "1": "John (2)", "2": "John (3)"}
         assert result == expected

@@ -16,7 +16,7 @@ class SpeakerIdentificationService:
         """Initialize the speaker identification service."""
         self.ai_model = ai_model or create_ai_model()
 
-    def _disambiguate_speaker_names(
+    def disambiguate_speaker_names(
         self, speaker_names: dict[str, str]
     ) -> dict[str, str]:
         """
@@ -204,7 +204,7 @@ Transcript:
                             pass
 
                         # Disambiguate names if there are duplicates
-                        disambiguated_names = self._disambiguate_speaker_names(merged)
+                        disambiguated_names = self.disambiguate_speaker_names(merged)
 
                         logger.info(
                             f"Successfully identified {len(disambiguated_names)} speakers: {disambiguated_names}"
@@ -325,7 +325,7 @@ Transcript:
                         transcript, external_candidate_names
                     )
                     if mapped:
-                        speaker_names = self._disambiguate_speaker_names(mapped)
+                        speaker_names = self.disambiguate_speaker_names(mapped)
                         logger.info(
                             f"Applied {len(speaker_names)} external speaker names to transcript"
                         )

@@ -102,8 +102,8 @@ def test_ai_model_creation_gemini_priority():
         },
         clear=True,
     ):
-        from telegram_bot.services.ai_model import create_ai_model, GeminiModel
-        
+        from telegram_bot.services.ai_model import GeminiModel, create_ai_model
+
         ai_model = create_ai_model()
         assert isinstance(ai_model, GeminiModel)
 
@@ -121,8 +121,8 @@ def test_ai_model_creation_claude_fallback():
         },
         clear=True,
     ):
-        from telegram_bot.services.ai_model import create_ai_model, ClaudeModel
-        
+        from telegram_bot.services.ai_model import ClaudeModel, create_ai_model
+
         ai_model = create_ai_model()
         assert isinstance(ai_model, ClaudeModel)
 
@@ -133,13 +133,13 @@ def test_ai_model_creation_no_keys():
         os.environ,
         {
             "TELEGRAM_BOT_TOKEN": "test_token",
-            "TELEGRAM_API_ID": "123456", 
+            "TELEGRAM_API_ID": "123456",
             "TELEGRAM_API_HASH": "test_hash",
             "DEEPGRAM_API_KEY": "test_deepgram",
         },
         clear=True,
     ):
         from telegram_bot.services.ai_model import create_ai_model
-        
+
         with pytest.raises(ValueError, match="No AI model API key provided"):
             create_ai_model()

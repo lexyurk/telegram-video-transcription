@@ -80,7 +80,9 @@ class RAGIndexingService:
         self.embedding_model_name = embedding_model or settings.rag_embedding_model
         self.chunk_size = settings.rag_chunk_size
         self.chunk_overlap = settings.rag_chunk_overlap
-        self.client: ClientAPI = client or PersistentClient(path=f"{self.base_path}/chroma")
+        self.client: ClientAPI = client or PersistentClient(
+            path=f"{self.base_path}/chroma"
+        )
         self.ai_model = ai_model or create_ai_model()
         self.embedding_fn = embedding_fn or GeminiEmbeddingFunction(
             api_key=settings.google_api_key,
@@ -107,9 +109,13 @@ class RAGIndexingService:
         if cached and not forced:
             if cached.get("transcript_hash") == transcript_hash:
                 try:
-                    return [EpisodePlanSegment(**segment) for segment in cached["segments"]]
+                    return [
+                        EpisodePlanSegment(**segment) for segment in cached["segments"]
+                    ]
                 except Exception as exc:
-                    logger.warning("Failed to deserialize cached segmentation plan: {}", exc)
+                    logger.warning(
+                        "Failed to deserialize cached segmentation plan: {}", exc
+                    )
 
         prompt = self._build_segmentation_prompt(transcript)
         response = await self.ai_model.generate_text(prompt, max_tokens=16000)
@@ -195,7 +201,9 @@ class RAGIndexingService:
         """Parse LLM response into episode plan segments."""
         cleaned = response.strip()
         if cleaned.startswith("```"):
-            cleaned = "\n".join(line for line in cleaned.splitlines() if not line.startswith("```"))
+            cleaned = "\n".join(
+                line for line in cleaned.splitlines() if not line.startswith("```")
+            )
         try:
             data = json.loads(cleaned)
             episodes = data.get("episodes", [])
@@ -222,7 +230,9 @@ class RAGIndexingService:
             logger.warning("Failed to parse segmentation response as JSON: {}", exc)
             return []
 
-    def _find_anchor_positions(self, transcript: str, start_anchor: str, end_anchor: str) -> tuple[int, int]:
+    def _find_anchor_positions(
+        self, transcript: str, start_anchor: str, end_anchor: str
+    ) -> tuple[int, int]:
         """Locate start and end anchors within the transcript, returning char indices."""
 
         def _search(anchor: str, default: int) -> int:
@@ -240,7 +250,9 @@ class RAGIndexingService:
             end = len(transcript)
         return start, end
 
-    def _split_large_text_into_chunks(self, text: str, episode_id: str) -> list[tuple[str, str]]:
+    def _split_large_text_into_chunks(
+        self, text: str, episode_id: str
+    ) -> list[tuple[str, str]]:
         """
         Split text into chunks with overlap, respecting sentence boundaries.
 
@@ -253,7 +265,7 @@ class RAGIndexingService:
             return [(text, f"{episode_id}:0")]
 
         # Split into sentences for better boundaries
-        sentences = re.split(r'(?<=[.!?])\s+', text)
+        sentences = re.split(r"(?<=[.!?])\s+", text)
 
         chunks = []
         current_chunk = []
@@ -452,7 +464,9 @@ class RAGIndexingService:
             metadata["primary_project_norm"] = top_norm
             metadata["primary_project_score"] = top_score
             metadata["project_tags"] = ",".join(alias for alias, _, _ in project_items)
-            metadata["project_tags_norm"] = ",".join(norm for _, _, norm in project_items)
+            metadata["project_tags_norm"] = ",".join(
+                norm for _, _, norm in project_items
+            )
         return metadata
 
     def _normalize_alias(self, alias: str) -> str:
@@ -491,7 +505,10 @@ class RAGIndexingService:
                     {episode.text[:2000]}
                     """
                 )
-                episode.summary = await self.ai_model.generate_text(summary_prompt, max_tokens=300) or ""
+                episode.summary = (
+                    await self.ai_model.generate_text(summary_prompt, max_tokens=300)
+                    or ""
+                )
 
             # Split large episodes into sub-chunks
             sub_chunks = self._split_large_text_into_chunks(episode.text, episode_id)
@@ -521,5 +538,10 @@ class RAGIndexingService:
             self.storage.upsert_projects(user_id, episode.project_affinity)
 
         self.index_chunks(user_id, indexed_chunks)
-        logger.info("Successfully ingested meeting {}: {} episodes, {} chunks", meeting_id, len(episodes), len(indexed_chunks))
+        logger.info(
+            "Successfully ingested meeting {}: {} episodes, {} chunks",
+            meeting_id,
+            len(episodes),
+            len(indexed_chunks),
+        )
         return episodes

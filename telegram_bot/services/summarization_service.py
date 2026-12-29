@@ -1,6 +1,7 @@
 """Summarization service for handling AI summarization."""
 
 import re
+
 from loguru import logger
 
 from telegram_bot.services.ai_model import AIModel, create_ai_model
@@ -21,64 +22,74 @@ class SummarizationService:
     def _remove_speaker_labels(self, text: str) -> str:
         """
         Remove speaker labels from transcript to avoid language confusion in AI.
-        
+
         Args:
             text: Transcript with speaker labels
-            
+
         Returns:
             Clean transcript without speaker labels
         """
         import re
-        
+
         # Only remove generic diarization labels like "Speaker 0:" or "Спикер 1:"
         # Preserve real name labels (e.g., "Alexey:") so ownership can be inferred.
-        lines = text.split('\n')
+        lines = text.split("\n")
         cleaned_lines = []
 
         for line in lines:
             # Remove only generic speaker labels
-            cleaned_line = re.sub(r'^(?:Speaker|Спикер)\s*\d+\s*:\s*', '', line.strip())
+            cleaned_line = re.sub(r"^(?:Speaker|Спикер)\s*\d+\s*:\s*", "", line.strip())
             if cleaned_line:  # Only add non-empty lines
                 cleaned_lines.append(cleaned_line)
 
-        return ' '.join(cleaned_lines)
+        return " ".join(cleaned_lines)
 
     def _sanitize_markdown(self, text: str) -> str:
         """
         Sanitize markdown text to prevent Telegram parsing errors.
-        
+
         Args:
             text: Raw markdown text
-            
+
         Returns:
             Sanitized markdown text
         """
         # Remove or fix common problematic markdown patterns
-        
+
         # Fix unmatched bold markers
-        text = re.sub(r'\*\*([^*]*)\*(?!\*)', r'**\1**', text)  # Fix single * after **
-        text = re.sub(r'(?<!\*)\*([^*]*)\*\*', r'**\1**', text)  # Fix single * before **
-        
+        text = re.sub(r"\*\*([^*]*)\*(?!\*)", r"**\1**", text)  # Fix single * after **
+        text = re.sub(
+            r"(?<!\*)\*([^*]*)\*\*", r"**\1**", text
+        )  # Fix single * before **
+
         # Fix unmatched italic markers
-        text = re.sub(r'(?<!\*)\*([^*\n]+)(?!\*)', r'_\1_', text)  # Convert single * to _
-        
+        text = re.sub(
+            r"(?<!\*)\*([^*\n]+)(?!\*)", r"_\1_", text
+        )  # Convert single * to _
+
         # Fix unmatched code blocks
-        text = re.sub(r'```([^`]*)$', r'```\1```', text, flags=re.MULTILINE)  # Close unclosed code blocks
-        
+        text = re.sub(
+            r"```([^`]*)$", r"```\1```", text, flags=re.MULTILINE
+        )  # Close unclosed code blocks
+
         # Fix unmatched inline code
-        text = re.sub(r'`([^`\n]*?)(?=\n|$)', r'`\1`', text)  # Close unclosed inline code
-        
+        text = re.sub(
+            r"`([^`\n]*?)(?=\n|$)", r"`\1`", text
+        )  # Close unclosed inline code
+
         # Convert double-asterisk bold (**text**) to single-asterisk (*text*)
         # to align with Telegram's classic Markdown parser
         # NOTE: Use a proper backreference (\1) in the replacement
         text = re.sub(r"\*\*([^\n*]+)\*\*", r"*\1*", text)
 
         # Remove any remaining problematic characters that could break parsing
-        text = re.sub(r'[^\w\s\n\r\*_`#\-\.\!\?\(\)\[\]:\|]', '', text)
-        
+        text = re.sub(r"[^\w\s\n\r\*_`#\-\.\!\?\(\)\[\]:\|]", "", text)
+
         return text.strip()
 
-    async def create_summary_with_action_points(self, transcript: str, recording_date: str | None = None) -> str | None:
+    async def create_summary_with_action_points(
+        self, transcript: str, recording_date: str | None = None
+    ) -> str | None:
         """
         Create a summary with action points using AI.
 
@@ -96,10 +107,14 @@ class SummarizationService:
 
             # Remove speaker labels to avoid language confusion in AI
             clean_transcript = self._remove_speaker_labels(transcript)
-            logger.info(f"Removed speaker labels for summarization. Original: {len(transcript)} chars, Clean: {len(clean_transcript)} chars")
+            logger.info(
+                f"Removed speaker labels for summarization. Original: {len(transcript)} chars, Clean: {len(clean_transcript)} chars"
+            )
 
             # Build date header for summary if provided
-            date_header = f"**Recording Date: {recording_date}**\n\n" if recording_date else ""
+            date_header = (
+                f"**Recording Date: {recording_date}**\n\n" if recording_date else ""
+            )
 
             # Improved prompt for cleaner markdown output and explicit AI task capture
             prompt = f"""Analyze this meeting transcript and create a focused summary with actionable insights.
@@ -144,11 +159,13 @@ Original transcript (with labels) for reference:
 {transcript}"""
 
             summary = await self.ai_model.generate_text(prompt)
-            
+
             if summary:
                 # Sanitize the markdown before returning
                 sanitized_summary = self._sanitize_markdown(summary)
-                logger.info(f"Successfully created summary: {len(sanitized_summary)} characters")
+                logger.info(
+                    f"Successfully created summary: {len(sanitized_summary)} characters"
+                )
                 return sanitized_summary
             else:
                 logger.error("AI model returned empty summary")
@@ -156,4 +173,4 @@ Original transcript (with labels) for reference:
 
         except Exception as e:
             logger.error(f"Error creating summary: {e}", exc_info=True)
-            return None 
+            return None

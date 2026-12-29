@@ -26,7 +26,9 @@ class RAGQueryService:
         settings = get_settings()
         self.base_path = settings.temp_dir
         self.embedding_model_name = embedding_model or settings.rag_embedding_model
-        self.client: ClientAPI = client or PersistentClient(path=f"{self.base_path}/chroma")
+        self.client: ClientAPI = client or PersistentClient(
+            path=f"{self.base_path}/chroma"
+        )
         self.ai_model = ai_model or create_ai_model()
         self.embedding_fn = embedding_fn or GeminiEmbeddingFunction(
             api_key=settings.google_api_key,
@@ -45,7 +47,9 @@ class RAGQueryService:
         """Get collection name for user."""
         return f"user_{user_id}_meetings"
 
-    async def answer(self, user_id: int, intent: ParsedIntent, message: str) -> str | None:
+    async def answer(
+        self, user_id: int, intent: ParsedIntent, message: str
+    ) -> str | None:
         """Retrieve relevant chunks and synthesize answer."""
         try:
             collection = self.client.get_collection(
@@ -53,7 +57,9 @@ class RAGQueryService:
                 embedding_function=self.embedding_fn,
             )
         except Exception:
-            logger.warning("No collection found for user {}; returning fallback", user_id)
+            logger.warning(
+                "No collection found for user {}; returning fallback", user_id
+            )
             return None
 
         # Build filter from intent
@@ -133,11 +139,13 @@ class RAGQueryService:
             # ChromaDB uses L2 distance; lower is better
             # Typical good matches are < 0.7
             if dist <= self.similarity_threshold:
-                filtered.append({
-                    "text": doc,
-                    "metadata": meta,
-                    "distance": dist,
-                })
+                filtered.append(
+                    {
+                        "text": doc,
+                        "metadata": meta,
+                        "distance": dist,
+                    }
+                )
         return filtered
 
     def _build_filter(self, intent: ParsedIntent) -> dict[str, Any] | None:
@@ -196,7 +204,9 @@ class RAGQueryService:
                 "participants": meta.get("participants", ""),
                 "projects": list(project_affinity.keys()),
                 "primary_project": meta.get("primary_project", ""),
-                "topics": meta.get("topics", "").split(",") if meta.get("topics") else [],
+                "topics": meta.get("topics", "").split(",")
+                if meta.get("topics")
+                else [],
                 "distance": result.get("distance", 0),
             }
             context_snippets.append(snippet)
@@ -272,11 +282,11 @@ Below are {len(context_snippets)} relevant snippets from past meetings, ranked b
         for snippet in context_snippets:
             prompt += f"""
 ---
-[Snippet {snippet['index']}]
-Meeting: {snippet['meeting_date']} | Project: {snippet['primary_project'] or 'unspecified'} | Topics: {', '.join(snippet['topics'][:5])}
-Relevance: {1 - snippet['distance']:.2f}
+[Snippet {snippet["index"]}]
+Meeting: {snippet["meeting_date"]} | Project: {snippet["primary_project"] or "unspecified"} | Topics: {", ".join(snippet["topics"][:5])}
+Relevance: {1 - snippet["distance"]:.2f}
 
-{snippet['text']}
+{snippet["text"]}
 ---
 """
 
@@ -297,7 +307,9 @@ Relevance: {1 - snippet['distance']:.2f}
     def _infer_language(self, message: str) -> str:
         """Infer language from message for response formatting."""
         # Check for Cyrillic characters
-        cyrillic_count = sum(1 for char in message if "а" <= char.lower() <= "я" or char in "ёЁ")
+        cyrillic_count = sum(
+            1 for char in message if "а" <= char.lower() <= "я" or char in "ёЁ"
+        )
         if cyrillic_count > 3:
             return "Russian"
         return "English"

@@ -9,18 +9,18 @@ import pytest
 
 from zoom_backend.db import (
     ensure_db,
+    get_bridge_chat_id,
     get_conn,
-    upsert_user,
+    get_connection_by_telegram_user_id,
     save_connection,
     set_bridge_chat_id,
-    get_bridge_chat_id,
-    get_connection_by_telegram_user_id,
+    upsert_user,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_db() -> str:
     """Create a temporary DB and return its path."""
@@ -53,6 +53,7 @@ def _seed_connection(
 # ---------------------------------------------------------------------------
 # 1. DB Migration Tests
 # ---------------------------------------------------------------------------
+
 
 class TestBridgeMigration:
     def test_bridge_chat_id_column_exists_after_ensure_db(self):
@@ -91,6 +92,7 @@ class TestBridgeMigration:
 # ---------------------------------------------------------------------------
 # 2. DB helper function tests
 # ---------------------------------------------------------------------------
+
 
 class TestBridgeDbHelpers:
     def test_set_and_get_bridge_chat_id(self):
@@ -167,6 +169,7 @@ class TestBridgeCommand:
             ctx = _make_context()
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
             update.message.reply_text.assert_awaited_once()
@@ -184,6 +187,7 @@ class TestBridgeCommand:
             ctx = _make_context(args=["on"])
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
             text = update.message.reply_text.call_args[0][0]
@@ -204,6 +208,7 @@ class TestBridgeCommand:
             ctx = _make_context(args=["on"])
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
             text = update.message.reply_text.call_args[0][0]
@@ -227,6 +232,7 @@ class TestBridgeCommand:
             ctx = _make_context(args=["off"])
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
             text = update.message.reply_text.call_args[0][0]
@@ -259,13 +265,16 @@ class TestBridgeCommand:
             ctx = _make_context(args=args)
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
 
             text = update.message.reply_text.call_args[0][0]
             assert "**" not in text
             assert "*" in text
-            assert update.message.reply_text.call_args.kwargs["parse_mode"] == "Markdown"
+            assert (
+                update.message.reply_text.call_args.kwargs["parse_mode"] == "Markdown"
+            )
         finally:
             os.unlink(path)
 
@@ -281,6 +290,7 @@ class TestBridgeCommand:
             ctx = _make_context()
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
             text = update.message.reply_text.call_args[0][0]
@@ -297,6 +307,7 @@ class TestBridgeCommand:
             ctx = _make_context()
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
             text = update.message.reply_text.call_args[0][0]
@@ -319,12 +330,15 @@ class TestBridgeCommand:
             ctx = _make_context()
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
                 from telegram_bot.bot import TelegramTranscriptionBot
+
                 bot = TelegramTranscriptionBot()
                 await bot.bridge_command(update, ctx)
 
             text = update.message.reply_text.call_args[0][0]
             assert "john\\_doe@example.com" in text
-            assert update.message.reply_text.call_args.kwargs["parse_mode"] == "Markdown"
+            assert (
+                update.message.reply_text.call_args.kwargs["parse_mode"] == "Markdown"
+            )
         finally:
             os.unlink(path)
 
@@ -332,6 +346,7 @@ class TestBridgeCommand:
 # ---------------------------------------------------------------------------
 # 4. forward_to_bridge() tests
 # ---------------------------------------------------------------------------
+
 
 class TestForwardToBridge:
     @pytest.mark.asyncio
@@ -341,8 +356,11 @@ class TestForwardToBridge:
         try:
             _seed_connection(path)
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
-                from zoom_backend.app import forward_to_bridge, send_message
-                with patch("zoom_backend.app.send_message", new_callable=AsyncMock) as mock_send:
+                from zoom_backend.app import forward_to_bridge
+
+                with patch(
+                    "zoom_backend.app.send_message", new_callable=AsyncMock
+                ) as mock_send:
                     await forward_to_bridge(
                         zoom_user_id="zoom_abc123",
                         topic="Test Meeting",
@@ -366,15 +384,27 @@ class TestForwardToBridge:
                 set_bridge_chat_id(conn, zoom_user_id, 999)
 
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
-                with patch("zoom_backend.app.send_message", new_callable=AsyncMock) as mock_send, \
-                     patch("zoom_backend.app.send_telegram_document", new_callable=AsyncMock) as mock_doc, \
-                     patch("zoom_backend.app.send_long_message", new_callable=AsyncMock) as mock_long:
+                with (
+                    patch(
+                        "zoom_backend.app.send_message", new_callable=AsyncMock
+                    ) as mock_send,
+                    patch(
+                        "zoom_backend.app.send_telegram_document",
+                        new_callable=AsyncMock,
+                    ) as mock_doc,
+                    patch(
+                        "zoom_backend.app.send_long_message", new_callable=AsyncMock
+                    ) as mock_long,
+                ):
                     # Mock FileService.create_text_file
                     with patch("zoom_backend.app.FileService") as MockFS:
                         mock_fs_instance = MockFS.return_value
-                        mock_fs_instance.create_text_file = AsyncMock(return_value="/tmp/test.txt")
+                        mock_fs_instance.create_text_file = AsyncMock(
+                            return_value="/tmp/test.txt"
+                        )
 
                         from zoom_backend.app import forward_to_bridge
+
                         await forward_to_bridge(
                             zoom_user_id="zoom_abc123",
                             topic="Sprint Planning",
@@ -413,14 +443,24 @@ class TestForwardToBridge:
                 set_bridge_chat_id(conn, zoom_user_id, 999)
 
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
-                with patch("zoom_backend.app.send_message", new_callable=AsyncMock), \
-                     patch("zoom_backend.app.send_telegram_document", new_callable=AsyncMock), \
-                     patch("zoom_backend.app.send_long_message", new_callable=AsyncMock) as mock_long:
+                with (
+                    patch("zoom_backend.app.send_message", new_callable=AsyncMock),
+                    patch(
+                        "zoom_backend.app.send_telegram_document",
+                        new_callable=AsyncMock,
+                    ),
+                    patch(
+                        "zoom_backend.app.send_long_message", new_callable=AsyncMock
+                    ) as mock_long,
+                ):
                     with patch("zoom_backend.app.FileService") as MockFS:
                         mock_fs_instance = MockFS.return_value
-                        mock_fs_instance.create_text_file = AsyncMock(return_value="/tmp/test.txt")
+                        mock_fs_instance.create_text_file = AsyncMock(
+                            return_value="/tmp/test.txt"
+                        )
 
                         from zoom_backend.app import forward_to_bridge
+
                         await forward_to_bridge(
                             zoom_user_id="zoom_abc123",
                             topic="Standup",
@@ -444,9 +484,12 @@ class TestForwardToBridge:
                 set_bridge_chat_id(conn, zoom_user_id, 999)
 
             with patch.dict(os.environ, {**ENV_VARS, "ZOOM_DB_PATH": path}):
-                with patch("zoom_backend.app.send_message", new_callable=AsyncMock) as mock_send:
+                with patch(
+                    "zoom_backend.app.send_message", new_callable=AsyncMock
+                ) as mock_send:
                     mock_send.side_effect = Exception("Telegram API error")
                     from zoom_backend.app import forward_to_bridge
+
                     # Should not raise
                     await forward_to_bridge(
                         zoom_user_id="zoom_abc123",
@@ -463,7 +506,9 @@ class TestForwardToBridge:
     @pytest.mark.asyncio
     async def test_forward_to_bridge_handles_db_error_gracefully(self):
         """If bridge DB lookup fails, forward_to_bridge should not raise."""
-        with patch("zoom_backend.app.get_settings", side_effect=sqlite3.Error("DB error")):
+        with patch(
+            "zoom_backend.app.get_settings", side_effect=sqlite3.Error("DB error")
+        ):
             from zoom_backend.app import forward_to_bridge
 
             await forward_to_bridge(

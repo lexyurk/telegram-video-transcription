@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from loguru import logger
 
@@ -16,7 +16,7 @@ from telegram_bot.services.rag_intent_parser import ParsedIntent
 class RAGStorageService:
     """Persist RAG-related state (indexing preferences, projects, meetings)."""
 
-    def __init__(self, db_path: Optional[str] = None) -> None:
+    def __init__(self, db_path: str | None = None) -> None:
         settings = get_settings()
         self.db_path = Path(db_path or settings.rag_db_path)
         self.default_enabled = bool(settings.rag_enable_default)
@@ -100,7 +100,7 @@ class RAGStorageService:
             )
         logger.info("Set indexing for user {} chat {} to {}", user_id, chat_id, enabled)
 
-    def purge_user(self, user_id: int, chat_id: Optional[int] = None) -> None:
+    def purge_user(self, user_id: int, chat_id: int | None = None) -> None:
         """Delete all RAG data for a user (optionally scoped to chat)."""
         with self._connect() as conn:
             if chat_id is not None:
@@ -113,7 +113,9 @@ class RAGStorageService:
                     (user_id, chat_id),
                 )
             else:
-                conn.execute("DELETE FROM rag_user_settings WHERE user_id=?", (user_id,))
+                conn.execute(
+                    "DELETE FROM rag_user_settings WHERE user_id=?", (user_id,)
+                )
                 conn.execute("DELETE FROM rag_meetings WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM rag_projects WHERE user_id=?", (user_id,))
         self._last_intent.pop(user_id, None)
@@ -136,7 +138,15 @@ class RAGStorageService:
                 INSERT OR REPLACE INTO rag_meetings(meeting_id, user_id, chat_id, meeting_date, title, topics, metadata)
                 VALUES(?, ?, ?, ?, ?, ?, ?)
                 """,
-                (meeting_id, user_id, chat_id, meeting_date, title, json.dumps(topics), json.dumps(metadata)),
+                (
+                    meeting_id,
+                    user_id,
+                    chat_id,
+                    meeting_date,
+                    title,
+                    json.dumps(topics),
+                    json.dumps(metadata),
+                ),
             )
         logger.debug("Recorded meeting {} for user {}", meeting_id, user_id)
 
@@ -158,7 +168,7 @@ class RAGStorageService:
             )
         logger.debug("Cached segmentation plan for meeting {}", meeting_id)
 
-    def get_segmentation_plan(self, meeting_id: str) -> Optional[dict[str, Any]]:
+    def get_segmentation_plan(self, meeting_id: str) -> dict[str, Any] | None:
         """Retrieve cached segmentation plan for a meeting."""
         with self._connect() as conn:
             cur = conn.execute(
@@ -195,7 +205,9 @@ class RAGStorageService:
                     """,
                     (user_id, alias_norm, float(confidence), now),
                 )
-        logger.debug("Upserted projects for user {}: {}", user_id, list(projects.keys()))
+        logger.debug(
+            "Upserted projects for user {}: {}", user_id, list(projects.keys())
+        )
 
     def list_projects(self, user_id: int) -> list[dict[str, Any]]:
         """List all tracked projects for a user."""
@@ -211,6 +223,6 @@ class RAGStorageService:
         """Store last parsed intent for follow-up queries."""
         self._last_intent[user_id] = asdict(intent)
 
-    def get_last_intent(self, user_id: int) -> Optional[dict]:
+    def get_last_intent(self, user_id: int) -> dict | None:
         """Retrieve last parsed intent for follow-up context."""
         return self._last_intent.get(user_id)

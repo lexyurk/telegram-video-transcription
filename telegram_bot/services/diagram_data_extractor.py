@@ -1,7 +1,6 @@
 """AI-powered diagram data extractor for analyzing transcripts and extracting diagram data."""
 
 import json
-from typing import Dict, List, Optional, Tuple
 
 from loguru import logger
 
@@ -41,21 +40,31 @@ Technical Discussion Transcript:
         try:
             result = await self.ai_model.generate_text(prompt)
             diagram_type = result.strip().lower()
-            
+
             # Validate result
-            valid_types = ['flowchart', 'relationship', 'timeline', 'hierarchy', 'chart']
+            valid_types = [
+                "flowchart",
+                "relationship",
+                "timeline",
+                "hierarchy",
+                "chart",
+            ]
             if diagram_type in valid_types:
                 logger.info(f"Determined diagram type: {diagram_type}")
                 return diagram_type
             else:
-                logger.warning(f"Invalid diagram type returned: {diagram_type}, defaulting to flowchart")
-                return 'flowchart'
-                
+                logger.warning(
+                    f"Invalid diagram type returned: {diagram_type}, defaulting to flowchart"
+                )
+                return "flowchart"
+
         except Exception as e:
             logger.error(f"Error determining diagram type: {e}")
-            return 'flowchart'  # Default fallback
+            return "flowchart"  # Default fallback
 
-    async def extract_flowchart_data(self, transcript: str, custom_prompt: Optional[str] = None) -> Tuple[List[Dict], List[Tuple]]:
+    async def extract_flowchart_data(
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> tuple[list[dict], list[tuple]]:
         """Extract nodes and edges for a flowchart focused on system architecture."""
         base_prompt = """Analyze the following technical discussion and extract a system architecture diagram showing the TECHNICAL COMPONENTS and their interactions.
 
@@ -81,10 +90,10 @@ Guidelines:
 - ALL LABELS AND TEXT MUST BE IN THE SAME LANGUAGE AS THE TRANSCRIPT
 
 """
-        
+
         if custom_prompt:
             base_prompt += f"\nCustom requirements: {custom_prompt}\n"
-        
+
         base_prompt += f"""
 Example format (labels will be in the transcript's language):
 {{
@@ -114,30 +123,32 @@ Technical Discussion Transcript:
 
         try:
             result = await self.ai_model.generate_text(base_prompt)
-            
+
             # Clean up result (remove markdown if present)
             result = result.strip()
-            if result.startswith('```json'):
+            if result.startswith("```json"):
                 result = result[7:]
-            if result.startswith('```'):
+            if result.startswith("```"):
                 result = result[3:]
-            if result.endswith('```'):
+            if result.endswith("```"):
                 result = result[:-3]
             result = result.strip()
-            
+
             data = json.loads(result)
-            nodes = data.get('nodes', [])
-            edges = data.get('edges', [])
-            
+            nodes = data.get("nodes", [])
+            edges = data.get("edges", [])
+
             # Convert edge format
             formatted_edges = []
             for edge in edges:
                 if len(edge) >= 2:
                     formatted_edges.append(tuple(edge))
-            
-            logger.info(f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges")
+
+            logger.info(
+                f"Extracted flowchart: {len(nodes)} nodes, {len(formatted_edges)} edges"
+            )
             return nodes, formatted_edges
-            
+
         except Exception as e:
             logger.error(f"Error extracting flowchart data: {e}")
             # Return simple fallback structure
@@ -145,10 +156,12 @@ Technical Discussion Transcript:
                 {"id": "client", "label": "Client App", "type": "service"},
                 {"id": "server", "label": "Backend Server", "type": "service"},
                 {"id": "database", "label": "Database", "type": "database"},
-                {"id": "cache", "label": "Cache Layer", "type": "cache"}
+                {"id": "cache", "label": "Cache Layer", "type": "cache"},
             ], [("client", "server"), ("server", "database"), ("server", "cache")]
 
-    async def extract_relationship_data(self, transcript: str, custom_prompt: Optional[str] = None) -> Tuple[List[str], List[Tuple]]:
+    async def extract_relationship_data(
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> tuple[list[str], list[tuple]]:
         """Extract technical entities and their relationships."""
         base_prompt = """Analyze the following technical discussion and extract relationships between technical components, systems, databases, and services.
 
@@ -176,10 +189,10 @@ Guidelines:
 - ALL ENTITY NAMES AND RELATIONSHIP TYPES MUST BE IN THE SAME LANGUAGE AS THE TRANSCRIPT
 
 """
-        
+
         if custom_prompt:
             base_prompt += f"\nCustom requirements: {custom_prompt}\n"
-        
+
         base_prompt += f"""
 Example format (names will be in the transcript's language):
 {{
@@ -201,36 +214,43 @@ Technical Discussion Transcript:
 
         try:
             result = await self.ai_model.generate_text(base_prompt)
-            
+
             # Clean up result
             result = result.strip()
-            if result.startswith('```json'):
+            if result.startswith("```json"):
                 result = result[7:]
-            if result.startswith('```'):
+            if result.startswith("```"):
                 result = result[3:]
-            if result.endswith('```'):
+            if result.endswith("```"):
                 result = result[:-3]
             result = result.strip()
-            
+
             data = json.loads(result)
-            entities = data.get('entities', [])
-            relationships = data.get('relationships', [])
-            
+            entities = data.get("entities", [])
+            relationships = data.get("relationships", [])
+
             # Convert relationship format
             formatted_relationships = []
             for rel in relationships:
                 if len(rel) >= 2:
                     formatted_relationships.append(tuple(rel))
-            
-            logger.info(f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships")
+
+            logger.info(
+                f"Extracted relationships: {len(entities)} entities, {len(formatted_relationships)} relationships"
+            )
             return entities, formatted_relationships
-            
+
         except Exception as e:
             logger.error(f"Error extracting relationship data: {e}")
             # Return simple fallback
-            return ["Frontend", "Backend API", "Database"], [("Frontend", "Backend API", 4, "calls"), ("Backend API", "Database", 5, "queries")]
+            return ["Frontend", "Backend API", "Database"], [
+                ("Frontend", "Backend API", 4, "calls"),
+                ("Backend API", "Database", 5, "queries"),
+            ]
 
-    async def extract_timeline_data(self, transcript: str, custom_prompt: Optional[str] = None) -> List[Dict]:
+    async def extract_timeline_data(
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> list[dict]:
         """Extract timeline events from meeting content."""
         base_prompt = """Analyze the following meeting transcript and extract chronological events, milestones, or sequential discussion points for a timeline.
 
@@ -257,10 +277,10 @@ Guidelines:
 - ALL EVENT LABELS AND TIMEFRAMES MUST BE IN THE SAME LANGUAGE AS THE TRANSCRIPT
 
 """
-        
+
         if custom_prompt:
             base_prompt += f"\nCustom requirements: {custom_prompt}\n"
-        
+
         base_prompt += f"""
 Example format (labels will be in the transcript's language):
 {{
@@ -278,34 +298,56 @@ Meeting Transcript:
 
         try:
             result = await self.ai_model.generate_text(base_prompt)
-            
+
             # Clean up result
             result = result.strip()
-            if result.startswith('```json'):
+            if result.startswith("```json"):
                 result = result[7:]
-            if result.startswith('```'):
+            if result.startswith("```"):
                 result = result[3:]
-            if result.endswith('```'):
+            if result.endswith("```"):
                 result = result[:-3]
             result = result.strip()
-            
+
             data = json.loads(result)
-            events = data.get('events', [])
-            
+            events = data.get("events", [])
+
             logger.info(f"Extracted timeline: {len(events)} events")
             return events
-            
+
         except Exception as e:
             logger.error(f"Error extracting timeline data: {e}")
             # Return simple fallback
             return [
-                {"label": "Meeting started", "order": 1, "type": "discussion", "timeframe": "today"},
-                {"label": "Main topics discussed", "order": 2, "type": "discussion", "timeframe": "today"},
-                {"label": "Action items identified", "order": 3, "type": "action", "timeframe": "today"},
-                {"label": "Next steps planned", "order": 4, "type": "action", "timeframe": "upcoming"}
+                {
+                    "label": "Meeting started",
+                    "order": 1,
+                    "type": "discussion",
+                    "timeframe": "today",
+                },
+                {
+                    "label": "Main topics discussed",
+                    "order": 2,
+                    "type": "discussion",
+                    "timeframe": "today",
+                },
+                {
+                    "label": "Action items identified",
+                    "order": 3,
+                    "type": "action",
+                    "timeframe": "today",
+                },
+                {
+                    "label": "Next steps planned",
+                    "order": 4,
+                    "type": "action",
+                    "timeframe": "upcoming",
+                },
             ]
 
-    async def extract_hierarchy_data(self, transcript: str, custom_prompt: Optional[str] = None) -> Dict:
+    async def extract_hierarchy_data(
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> dict:
         """Extract technical hierarchical structure from discussion."""
         base_prompt = """Analyze the following technical discussion and extract a hierarchical structure representing the SYSTEM ARCHITECTURE LAYERS or COMPONENT HIERARCHY.
 
@@ -331,10 +373,10 @@ Guidelines:
 - ALL HIERARCHY NAMES AND LABELS MUST BE IN THE SAME LANGUAGE AS THE TRANSCRIPT
 
 """
-        
+
         if custom_prompt:
             base_prompt += f"\nCustom requirements: {custom_prompt}\n"
-        
+
         base_prompt += f"""
 Example format (labels will be in the transcript's language):
 {{
@@ -365,34 +407,36 @@ Technical Discussion Transcript:
 
         try:
             result = await self.ai_model.generate_text(base_prompt)
-            
+
             # Clean up result
             result = result.strip()
-            if result.startswith('```json'):
+            if result.startswith("```json"):
                 result = result[7:]
-            if result.startswith('```'):
+            if result.startswith("```"):
                 result = result[3:]
-            if result.endswith('```'):
+            if result.endswith("```"):
                 result = result[:-3]
             result = result.strip()
-            
+
             data = json.loads(result)
-            
+
             logger.info(f"Extracted hierarchy: {len(data)} root nodes")
             return data
-            
+
         except Exception as e:
             logger.error(f"Error extracting hierarchy data: {e}")
             # Return simple fallback
             return {
                 "Application Layer": {
                     "Frontend": ["UI Components", "Client Logic"],
-                    "Backend": ["API Endpoints", "Business Logic"]
+                    "Backend": ["API Endpoints", "Business Logic"],
                 },
-                "Data Layer": ["Database", "Cache"]
+                "Data Layer": ["Database", "Cache"],
             }
 
-    async def extract_chart_data(self, transcript: str, custom_prompt: Optional[str] = None) -> Tuple[Dict, str]:
+    async def extract_chart_data(
+        self, transcript: str, custom_prompt: str | None = None
+    ) -> tuple[dict, str]:
         """Extract technical metrics and performance data for visualization."""
         base_prompt = """Analyze the following technical discussion and extract quantitative metrics or performance data that could be visualized as a chart.
 
@@ -420,10 +464,10 @@ Guidelines:
 - ALL METRIC NAMES, TITLE, AND UNIT MUST BE IN THE SAME LANGUAGE AS THE TRANSCRIPT
 
 """
-        
+
         if custom_prompt:
             base_prompt += f"\nCustom requirements: {custom_prompt}\n"
-        
+
         base_prompt += f"""
 Example format (labels will be in the transcript's language):
 {{
@@ -438,25 +482,27 @@ Technical Discussion Transcript:
 
         try:
             result = await self.ai_model.generate_text(base_prompt)
-            
+
             # Clean up result
             result = result.strip()
-            if result.startswith('```json'):
+            if result.startswith("```json"):
                 result = result[7:]
-            if result.startswith('```'):
+            if result.startswith("```"):
                 result = result[3:]
-            if result.endswith('```'):
+            if result.endswith("```"):
                 result = result[:-3]
             result = result.strip()
-            
+
             parsed_data = json.loads(result)
-            chart_data = parsed_data.get('data', {})
-            chart_type = parsed_data.get('chart_type', 'bar')
-            
-            logger.info(f"Extracted chart data: {len(chart_data)} categories, type: {chart_type}")
+            chart_data = parsed_data.get("data", {})
+            chart_type = parsed_data.get("chart_type", "bar")
+
+            logger.info(
+                f"Extracted chart data: {len(chart_data)} categories, type: {chart_type}"
+            )
             return chart_data, chart_type
-            
+
         except Exception as e:
             logger.error(f"Error extracting chart data: {e}")
             # Return simple fallback
-            return {"Service A": 100, "Service B": 150, "Service C": 75}, "bar" 
+            return {"Service A": 100, "Service B": 150, "Service C": 75}, "bar"

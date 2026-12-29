@@ -3,19 +3,20 @@
 
 import asyncio
 import os
-import tempfile
-from pathlib import Path
 
 # Add the project root to Python path
 import sys
-sys.path.append('/workspace')
+
+sys.path.append("/workspace")
+
 
 async def test_complete_diagram_pipeline():
     """Test the complete diagram generation pipeline."""
     print("🧪 Testing complete diagram generation pipeline...")
-    
+
     try:
         from telegram_bot.services.diagram_service import DiagramService
+
         print("✅ Successfully imported DiagramService")
     except ImportError as e:
         print(f"❌ Failed to import DiagramService: {e}")
@@ -41,50 +42,57 @@ Speaker 1: Agreed. I recommend using Docker containers with Kubernetes for orche
 
 Speaker 0: Great plan. Let's move forward with this architecture. Any questions from the team?
 """
-    
+
     try:
         # Initialize the diagram service
         print("🔧 Initializing DiagramService...")
         diagram_service = DiagramService()
         print("✅ DiagramService initialized successfully")
-        
+
         # Test generic diagram generation
         print("🎨 Testing generic diagram generation...")
-        diagram_path = await diagram_service.create_diagram_from_transcript(sample_transcript)
-        
+        diagram_path = await diagram_service.create_diagram_from_transcript(
+            sample_transcript
+        )
+
         if diagram_path and os.path.exists(diagram_path):
             file_size = os.path.getsize(diagram_path)
-            print(f"✅ Generic diagram generated successfully: {diagram_path} ({file_size} bytes)")
-            
+            print(
+                f"✅ Generic diagram generated successfully: {diagram_path} ({file_size} bytes)"
+            )
+
             # Clean up
             os.unlink(diagram_path)
         else:
             print("❌ Failed to generate generic diagram")
             return False
-        
+
         # Test custom prompt diagram generation
         print("🎨 Testing custom prompt diagram generation...")
         custom_prompt = "create a system architecture diagram showing the components and their connections"
         custom_diagram_path = await diagram_service.create_diagram_from_transcript(
             sample_transcript, custom_prompt
         )
-        
+
         if custom_diagram_path and os.path.exists(custom_diagram_path):
             file_size = os.path.getsize(custom_diagram_path)
-            print(f"✅ Custom diagram generated successfully: {custom_diagram_path} ({file_size} bytes)")
-            
+            print(
+                f"✅ Custom diagram generated successfully: {custom_diagram_path} ({file_size} bytes)"
+            )
+
             # Clean up
             os.unlink(custom_diagram_path)
         else:
             print("❌ Failed to generate custom diagram")
             return False
-        
+
         print("✅ All tests passed! Diagram generation is working correctly.")
         return True
-        
+
     except Exception as e:
         print(f"❌ Error during testing: {e}")
         import traceback
+
         traceback.print_exc()
         return False
 
@@ -92,16 +100,16 @@ Speaker 0: Great plan. Let's move forward with this architecture. Any questions 
 async def main():
     """Run the integration test."""
     print("🚀 Starting diagram generation integration test...")
-    
+
     success = await test_complete_diagram_pipeline()
-    
+
     if success:
         print("\n🎉 Integration test completed successfully!")
         print("✅ The diagram generation feature is ready to use!")
     else:
         print("\n❌ Integration test failed.")
         print("Please check the logs above for details.")
-        
+
     return success
 
 

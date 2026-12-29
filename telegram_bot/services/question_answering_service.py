@@ -1,7 +1,6 @@
 """Question answering service for transcript-based queries using Claude Sonnet 4."""
 
 import os
-from typing import Optional
 
 from loguru import logger
 
@@ -18,14 +17,14 @@ class QuestionAnsweringService:
 
     async def answer_question_about_transcript(
         self, transcript_content: str, question: str
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Answer a question about a transcript using Claude Sonnet 4.
-        
+
         Args:
             transcript_content: The full transcript content
             question: The user's question about the transcript
-            
+
         Returns:
             Answer to the question or None if failed
         """
@@ -50,27 +49,27 @@ class QuestionAnsweringService:
 **Answer:**"""
 
             logger.info(f"Generating answer for question: {question[:100]}...")
-            
+
             answer = await self.ai_model.generate_text(prompt)
-            
+
             if answer:
                 logger.info("Successfully generated answer")
                 return answer.strip()
             else:
                 logger.error("Failed to generate answer - AI model returned None")
                 return None
-                
+
         except Exception as e:
             logger.error(f"Error answering question: {e}", exc_info=True)
             return None
 
-    async def read_transcript_file(self, file_path: str) -> Optional[str]:
+    async def read_transcript_file(self, file_path: str) -> str | None:
         """
         Read transcript content from a file.
-        
+
         Args:
             file_path: Path to the transcript file
-            
+
         Returns:
             Transcript content or None if failed
         """
@@ -78,17 +77,19 @@ class QuestionAnsweringService:
             if not os.path.exists(file_path):
                 logger.error(f"Transcript file not found: {file_path}")
                 return None
-                
-            with open(file_path, 'r', encoding='utf-8') as file:
+
+            with open(file_path, encoding="utf-8") as file:
                 content = file.read().strip()
-                
+
             if not content:
                 logger.error(f"Transcript file is empty: {file_path}")
                 return None
-                
+
             logger.info(f"Successfully read transcript file: {file_path}")
             return content
-            
+
         except Exception as e:
-            logger.error(f"Error reading transcript file {file_path}: {e}", exc_info=True)
+            logger.error(
+                f"Error reading transcript file {file_path}: {e}", exc_info=True
+            )
             return None

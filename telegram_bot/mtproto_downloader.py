@@ -4,13 +4,11 @@ import asyncio
 import os
 import tempfile
 import time
-from typing import Optional
 from pathlib import Path
 
-import aiofiles
 from loguru import logger
 from telethon import TelegramClient
-from telethon.tl.types import Document, DocumentAttributeFilename
+from telethon.tl.types import DocumentAttributeFilename
 
 from telegram_bot.config import get_settings
 
@@ -25,21 +23,19 @@ class MTProtoDownloader:
     def __init__(self) -> None:
         """Initialize the MTProto downloader."""
         self.settings = get_settings()
-        self.client: Optional[TelegramClient] = None
+        self.client: TelegramClient | None = None
 
     async def initialize(self) -> None:
         """Initialize the Telethon client."""
         try:
             self.client = TelegramClient(
-                'bot_session',
-                self.settings.api_id,
-                self.settings.api_hash
+                "bot_session", self.settings.api_id, self.settings.api_hash
             )
-            
+
             # Start the client and authorize as bot
             await self.client.start(bot_token=self.settings.telegram_bot_token)
             logger.info("MTProto client initialized successfully")
-            
+
         except Exception as e:
             logger.error(f"Failed to initialize MTProto client: {e}")
             raise
@@ -116,21 +112,17 @@ class MTProtoDownloader:
         await download_task
 
     async def download_large_file(
-        self,
-        file_id: str,
-        file_size: int,
-        file_name: str,
-        progress_callback=None
-    ) -> Optional[str]:
+        self, file_id: str, file_size: int, file_name: str, progress_callback=None
+    ) -> str | None:
         """
         Download a large file using MTProto.
-        
+
         Args:
             file_id: Telegram file ID
             file_size: File size in bytes
             file_name: Original file name
             progress_callback: Optional callback for progress updates
-            
+
         Returns:
             Path to downloaded file or None if failed
         """
@@ -142,26 +134,26 @@ class MTProtoDownloader:
             # Create temp directory
             temp_dir = Path(self.settings.temp_dir)
             temp_dir.mkdir(exist_ok=True)
-            
+
             # Generate temp file path
             file_extension = Path(file_name).suffix
             temp_file = tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=file_extension,
-                dir=temp_dir
+                delete=False, suffix=file_extension, dir=temp_dir
             )
             temp_file_path = temp_file.name
             temp_file.close()
 
-            logger.info(f"Starting MTProto download: {file_name} ({file_size / (1024*1024):.1f}MB)")
+            logger.info(
+                f"Starting MTProto download: {file_name} ({file_size / (1024 * 1024):.1f}MB)"
+            )
 
             # Get the file from Telegram
             # We need to get the actual document object from the message
             # This is a simplified approach - in practice you'd need to get the message first
-            
+
             # Download with progress tracking
             downloaded_bytes = 0
-            
+
             async def progress_hook(current: int, total: int):
                 nonlocal downloaded_bytes
                 downloaded_bytes = current
@@ -172,13 +164,13 @@ class MTProtoDownloader:
             # 1. Get the message containing the file
             # 2. Extract the document from the message
             # 3. Then download it
-            
+
             # For now, let's implement a basic version that works with the file_id
             # In a real implementation, you'd need to store message info when receiving files
-            
+
             logger.error("MTProto download method not implemented for this file type")
             return None
-            
+
         except Exception as e:
             logger.error(f"Error downloading large file via MTProto: {e}")
             if os.path.exists(temp_file_path):
@@ -186,19 +178,16 @@ class MTProtoDownloader:
             return None
 
     async def download_file_by_message(
-        self,
-        chat_id: int,
-        message_id: int,
-        progress_callback=None
-    ) -> Optional[str]:
+        self, chat_id: int, message_id: int, progress_callback=None
+    ) -> str | None:
         """
         Download file from a specific message using MTProto.
-        
+
         Args:
             chat_id: Chat ID where the message is
             message_id: Message ID containing the file
             progress_callback: Optional callback for progress updates
-            
+
         Returns:
             Path to downloaded file or None if failed
         """
@@ -209,14 +198,14 @@ class MTProtoDownloader:
         try:
             # Get the message
             message = await self.client.get_messages(chat_id, ids=message_id)
-            
+
             if not message or not message.document:
                 logger.error("Message not found or doesn't contain a document")
                 return None
 
             document = message.document
             file_size = document.size
-            
+
             # Get file name
             file_name = "unknown_file"
             for attr in document.attributes:
@@ -227,18 +216,18 @@ class MTProtoDownloader:
             # Create temp directory
             temp_dir = Path(self.settings.temp_dir)
             temp_dir.mkdir(exist_ok=True)
-            
+
             # Generate temp file path
             file_extension = Path(file_name).suffix
             temp_file = tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=file_extension,
-                dir=temp_dir
+                delete=False, suffix=file_extension, dir=temp_dir
             )
             temp_file_path = temp_file.name
             temp_file.close()
 
-            logger.info(f"Starting MTProto download: {file_name} ({file_size / (1024*1024):.1f}MB)")
+            logger.info(
+                f"Starting MTProto download: {file_name} ({file_size / (1024 * 1024):.1f}MB)"
+            )
 
             await self._download_media_with_watchdog(
                 message,
@@ -251,23 +240,23 @@ class MTProtoDownloader:
 
         except DownloadStalledError as e:
             logger.error(f"Download stalled via MTProto: {e}")
-            if 'temp_file_path' in locals() and os.path.exists(temp_file_path):
+            if "temp_file_path" in locals() and os.path.exists(temp_file_path):
                 os.remove(temp_file_path)
             return None
         except Exception as e:
             logger.error(f"Error downloading file via MTProto: {e}")
-            if 'temp_file_path' in locals() and os.path.exists(temp_file_path):
+            if "temp_file_path" in locals() and os.path.exists(temp_file_path):
                 os.remove(temp_file_path)
             return None
 
-    async def get_file_info(self, chat_id: int, message_id: int) -> Optional[dict]:
+    async def get_file_info(self, chat_id: int, message_id: int) -> dict | None:
         """
         Get file information from a message.
-        
+
         Args:
             chat_id: Chat ID where the message is
             message_id: Message ID containing the file
-            
+
         Returns:
             Dict with file info or None if failed
         """
@@ -277,12 +266,12 @@ class MTProtoDownloader:
 
         try:
             message = await self.client.get_messages(chat_id, ids=message_id)
-            
+
             if not message or not message.document:
                 return None
 
             document = message.document
-            
+
             # Get file name
             file_name = "unknown_file"
             for attr in document.attributes:
@@ -291,12 +280,12 @@ class MTProtoDownloader:
                     break
 
             return {
-                'file_name': file_name,
-                'file_size': document.size,
-                'mime_type': document.mime_type,
-                'file_id': str(document.id)
+                "file_name": file_name,
+                "file_size": document.size,
+                "mime_type": document.mime_type,
+                "file_id": str(document.id),
             }
 
         except Exception as e:
             logger.error(f"Error getting file info via MTProto: {e}")
-            return None 
+            return None

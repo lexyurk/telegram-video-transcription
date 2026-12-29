@@ -1,6 +1,7 @@
 """File service for handling file operations."""
 
 import os
+import uuid
 
 import aiofiles
 from loguru import logger
@@ -18,7 +19,7 @@ class FileService:
 
         Args:
             content: Text content to write
-            filename: Name of the file
+            filename: Name to show to the user; the file gets a unique prefix
 
         Returns:
             Path to the created file
@@ -27,7 +28,8 @@ class FileService:
         settings = get_settings()
         os.makedirs(settings.temp_dir, exist_ok=True)
 
-        file_path = os.path.join(settings.temp_dir, filename)
+        # Two transcripts can get the same name when they finish in the same second.
+        file_path = os.path.join(settings.temp_dir, f"{uuid.uuid4().hex}_{filename}")
 
         async with aiofiles.open(file_path, "w", encoding="utf-8") as f:
             await f.write(content)

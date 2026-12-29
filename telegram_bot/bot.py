@@ -3,7 +3,6 @@
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
-from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
 from typing import NamedTuple
@@ -39,6 +38,7 @@ from telegram_bot.services import (
     SummarizationService,
     TranscriptionService,
 )
+from telegram_bot.temp_files import temp_files
 from telegram_bot.text import split_message
 from zoom_backend.db import (
     get_bridge_chat_id,
@@ -84,8 +84,7 @@ def _incoming_media(message: Message) -> IncomingMedia | None:
     if file := message.document:
         return IncomingMedia("document", file.file_name, file.file_size)
     if file := message.audio:
-        extension = file.mime_type.split("/")[-1] if file.mime_type else "mp3"
-        name = file.file_name or f"audio_{file.file_id[:8]}.{extension}"
+        name = file.file_name or f"audio_{file.file_id[:8]}.mp3"
         return IncomingMedia("audio", name, file.file_size)
     if file := message.video:
         name = file.file_name or f"video_{file.file_id[:8]}.mp4"
@@ -107,22 +106,6 @@ def _is_transcript(document: Document | None) -> bool:
 async def _read_document(document: Document) -> str:
     file = await document.get_file()
     return bytes(await file.download_as_bytearray()).decode("utf-8")
-
-
-@contextmanager
-def _temp_files():
-    """Collect paths and delete them on exit."""
-    paths: list[str] = []
-    try:
-        yield paths
-    finally:
-        for path in paths:
-            try:
-                os.remove(path)
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                logger.warning(f"Failed to cleanup temp file {path}: {e}")
 
 
 async def _send_markdown(
@@ -487,7 +470,7 @@ Use `/memory on` to enable indexing
             parse_mode="Markdown",
         )
 
-        with _temp_files() as temp_files:
+        with temp_files() as paths:
             try:
                 transcript = await _read_document(document)
                 if not transcript.strip():
@@ -524,7 +507,7 @@ Use `/memory on` to enable indexing
                     )
                     analytics.capture(distinct_id, "diagram_failed")
                     return
-                temp_files.append(diagram_path)
+                paths.append(diagram_path)
 
                 caption = "📊 **Diagram Generated!**\n\n"
                 if custom_prompt:
@@ -713,7 +696,7 @@ Use `/memory on` to enable indexing
         processing_msg = await update.message.reply_text(
             f"{status_header}⏳ This will take a few minutes...", parse_mode="Markdown"
         )
-        with _temp_files() as temp_files:
+        with temp_files() as paths:
             try:
                 await self._process_media(
                     update,
@@ -722,7 +705,7 @@ Use `/memory on` to enable indexing
                     status_header,
                     escaped_file_name,
                     file_size_mb,
-                    temp_files,
+                    paths,
                 )
             except Exception as e:
                 logger.exception(f"Error processing file for user {user_id}")
@@ -744,7 +727,7 @@ Use `/memory on` to enable indexing
         status_header: str,
         escaped_file_name: str,
         file_size_mb: float,
-        temp_files: list[str],
+        paths: list[str],
     ) -> None:
         """Download a file, then send its transcript and summary."""
         chat_id = update.effective_chat.id
@@ -779,7 +762,7 @@ Use `/memory on` to enable indexing
                 parse_mode="Markdown",
             )
             return
-        temp_files.append(media_path)
+        paths.append(media_path)
         logger.info(f"Downloaded {file_size_mb:.1f}MB file via MTProto")
 
         duration = await self._media_duration(media_path)
@@ -809,7 +792,7 @@ Use `/memory on` to enable indexing
         transcript_path = await self.file_service.create_text_file(
             f"Recording Date: {recording_date}\n\n{transcript}", transcript_filename
         )
-        temp_files.append(transcript_path)
+        paths.append(transcript_path)
 
         await show_status("📝 Creating summary...")
         with open(transcript_path, "rb") as transcript_file:

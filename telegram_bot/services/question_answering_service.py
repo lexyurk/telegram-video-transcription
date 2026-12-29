@@ -1,7 +1,5 @@
 """Question answering service for transcript-based queries using Claude Sonnet 4."""
 
-import os
-
 from loguru import logger
 
 from telegram_bot.services.ai_model import create_ai_model
@@ -61,35 +59,4 @@ class QuestionAnsweringService:
 
         except Exception as e:
             logger.error(f"Error answering question: {e}", exc_info=True)
-            return None
-
-    async def read_transcript_file(self, file_path: str) -> str | None:
-        """
-        Read transcript content from a file.
-
-        Args:
-            file_path: Path to the transcript file
-
-        Returns:
-            Transcript content or None if failed
-        """
-        try:
-            if not os.path.exists(file_path):
-                logger.error(f"Transcript file not found: {file_path}")
-                return None
-
-            with open(file_path, encoding="utf-8") as file:
-                content = file.read().strip()
-
-            if not content:
-                logger.error(f"Transcript file is empty: {file_path}")
-                return None
-
-            logger.info(f"Successfully read transcript file: {file_path}")
-            return content
-
-        except Exception as e:
-            logger.error(
-                f"Error reading transcript file {file_path}: {e}", exc_info=True
-            )
             return None

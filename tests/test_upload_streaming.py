@@ -1,12 +1,8 @@
-"""Regression checks for optional imports and bounded SDK upload memory."""
+"""Check that uploads to Deepgram are streamed, not read into memory."""
 
 import builtins
-import importlib
-import subprocess
-import sys
 import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -189,111 +185,6 @@ async def test_real_sdk_streams_upload_and_closes_file(
     assert len(requests) == (
         0 if outcome == "failure" else 2 if outcome == "retry-status" else 1
     )
-
-
-def test_core_import_and_diagram_init_skip_optional_heavy_stacks():
-    """A fresh interpreter catches eager imports hidden by pytest's module cache."""
-    code = """
-import sys
-from unittest.mock import MagicMock
-from telegram_bot.services import (
-    FileService, TranscriptionService, SummarizationService,
-    SpeakerIdentificationService, DiagramService, QuestionAnsweringService,
-    MediaInfoService, RAGStorageService,
-)
-diagram = DiagramService(ai_model=MagicMock())
-assert diagram._python_generator is None
-heavy = ('chromadb', 'onnxruntime', 'matplotlib', 'seaborn', 'scipy', 'pandas')
-assert not [name for name in sys.modules if name.split('.')[0] in heavy]
-"""
-    subprocess.run(
-        [sys.executable, "-c", code], check=True, capture_output=True, text=True
-    )
-
-
-def test_all_public_service_exports_remain_compatible():
-    import telegram_bot.services as services
-
-    for name, module_name in services._SERVICE_MODULES.items():
-        assert name in services.__all__
-        assert name in dir(services)
-        expected = getattr(
-            importlib.import_module(f"telegram_bot.services.{module_name}"), name
-        )
-        assert getattr(services, name) is expected
-        assert getattr(services, name) is expected  # Cached identity.
-    with pytest.raises(AttributeError):
-        _ = services.not_a_service
-
-
-@pytest.mark.asyncio
-async def test_diagram_loads_generator_on_demand_and_creates_image(
-    tmp_path, monkeypatch
-):
-    from telegram_bot.services import DiagramService
-    from telegram_bot.services.python_diagram_generator import PythonDiagramGenerator
-
-    monkeypatch.chdir(tmp_path)
-    service = DiagramService(ai_model=MagicMock())
-    assert service._python_generator is None
-    service.data_extractor = SimpleNamespace(
-        analyze_transcript_for_diagram_type=AsyncMock(return_value="chart"),
-        extract_chart_data=AsyncMock(return_value=({"A": 2, "B": 3}, "bar")),
-    )
-    # Empty input should not load or construct the plotting generator.
-    assert await service.create_diagram_from_transcript(" ") is None
-    assert service._python_generator is None
-    result = await service.create_diagram_from_transcript(
-        "Speaker 1: A and B", "Counts"
-    )
-    assert isinstance(service.python_generator, PythonDiagramGenerator)
-    assert service.python_generator is service.python_generator
-    assert result is not None
-    assert (tmp_path / result).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    service.data_extractor.extract_chart_data.assert_awaited_once_with(
-        "A and B", "Counts"
-    )
-
-
-@pytest.mark.parametrize(
-    "diagram_type,extractor,result,method",
-    [
-        (
-            "flowchart",
-            "extract_flowchart_data",
-            ([{"id": "a"}], []),
-            "create_flowchart",
-        ),
-        (
-            "relationship",
-            "extract_relationship_data",
-            (["a"], []),
-            "create_relationship_diagram",
-        ),
-        ("timeline", "extract_timeline_data", ["a"], "create_timeline_diagram"),
-        ("hierarchy", "extract_hierarchy_data", {"a": []}, "create_hierarchy_diagram"),
-        ("other", "extract_flowchart_data", ([{"id": "a"}], []), "create_flowchart"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_diagram_routes_preserved(diagram_type, extractor, result, method):
-    from telegram_bot.services import DiagramService
-
-    service = DiagramService(ai_model=MagicMock())
-    service.data_extractor = SimpleNamespace(
-        analyze_transcript_for_diagram_type=AsyncMock(return_value=diagram_type),
-        **{extractor: AsyncMock(return_value=result)},
-    )
-    generator = SimpleNamespace(**{method: AsyncMock(return_value="diagram.png")})
-    service.python_generator = generator  # Existing injection remains supported.
-    assert (
-        await service.create_diagram_from_transcript("Speaker 1: Architecture")
-        == "diagram.png"
-    )
-    getattr(service.data_extractor, extractor).assert_awaited_once_with(
-        "Architecture", None
-    )
-    getattr(generator, method).assert_awaited_once()
 
 
 @pytest.mark.parametrize("entrypoint", ["transcribe_audio", "transcribe_with_segments"])

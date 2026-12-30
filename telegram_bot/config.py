@@ -61,20 +61,6 @@ class Settings(BaseSettings):
         default=120.0, gt=0, le=3600, alias="OPENAI_TIMEOUT_SECONDS"
     )
 
-    # RAG (Retrieval Augmented Generation) settings
-    rag_db_path: str = Field(default="./temp/rag_indexing.sqlite3", alias="RAG_DB_PATH")
-    rag_enable_default: bool = Field(default=False, alias="RAG_ENABLE_DEFAULT")
-    rag_embedding_model: str = Field(
-        default="text-embedding-004",
-        alias="RAG_EMBEDDING_MODEL",
-    )
-    rag_chunk_size: int = Field(default=400, alias="RAG_CHUNK_SIZE")
-    rag_chunk_overlap: int = Field(default=80, alias="RAG_CHUNK_OVERLAP")
-    rag_retrieval_k: int = Field(default=12, alias="RAG_RETRIEVAL_K")
-    rag_similarity_threshold: float = Field(
-        default=0.7, alias="RAG_SIMILARITY_THRESHOLD"
-    )
-
     # Zoom integration
     zoom_client_id: str = Field(default="", alias="ZOOM_CLIENT_ID")
     zoom_client_secret: str = Field(default="", alias="ZOOM_CLIENT_SECRET")

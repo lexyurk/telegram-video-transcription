@@ -168,7 +168,7 @@ body {
 .features-grid {
     padding: var(--spacing-2xl) var(--spacing-2xl);
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: var(--spacing-xl);
     background-color: #FFFFFF;
 }

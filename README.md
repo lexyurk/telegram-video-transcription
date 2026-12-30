@@ -6,8 +6,6 @@ A Telegram bot that transcribes video and audio files using Deepgram AI and crea
 
 - 🎥 **Video & Audio Transcription**: Supports multiple formats (MP4, AVI, MOV, MP3, WAV, etc.)
 - 🤖 **AI-Powered**: Uses Deepgram Nova-2 for transcription and Google Gemini, Anthropic Claude or OpenAI for summaries
-- 🔍 **NEW: RAG-Powered Search**: Ask questions across all your meetings using semantic search with ChromaDB
-- 📊 **Diagram Generation**: Creates visual diagrams from transcripts (flowcharts, relationship maps, timelines, hierarchies and charts)
 - 💬 **Transcript Q&A**: Ask questions about individual transcript files by replying to them
 - 📅 **Recording Date Tracking**: Adds the date of the Telegram message or Zoom recording to the transcript
 - 🌍 **Automatic Language Detection**: No need to specify language - Deepgram detects automatically
@@ -57,8 +55,7 @@ Bot commands:
 5. **Speaker Identification**: AI analyzes conversation to identify actual speaker names
 6. **Name Replacement**: Replaces "Speaker 0" with real names like "Alexander"
 7. **Summarization**: AI creates summaries with action points in the same language
-8. **RAG Indexing**: Automatically indexes transcripts for semantic search (if enabled)
-9. **Delivery**: Sends transcript file and formatted summary with recording date
+8. **Delivery**: Sends transcript file and formatted summary with recording date
 
 ### Speaker Identification
 
@@ -160,12 +157,6 @@ The bot includes an intelligent speaker identification system:
    OPENAI_REASONING_EFFORT=low
    OPENAI_TIMEOUT_SECONDS=120
 
-   # RAG (Retrieval Augmented Generation) for meeting search
-   RAG_ENABLE_DEFAULT=false
-   RAG_EMBEDDING_MODEL=text-embedding-004
-   RAG_CHUNK_SIZE=400
-   RAG_RETRIEVAL_K=12
-
    # Analytics (optional)
    POSTHOG_API_KEY=
    POSTHOG_HOST=https://app.posthog.com
@@ -183,8 +174,6 @@ The bot includes an intelligent speaker identification system:
 2. **Run with Docker Compose** (includes bot, backend, reverse proxy, and cert renew):
    ```bash
    docker-compose up --build -d
-
-> **Note:** Meeting memory (RAG) now uses Gemini embeddings (`text-embedding-004`), so `GOOGLE_API_KEY` must be set even if Claude handles generation.
    ```
 
 3. **Configure Nginx for your domain**:
@@ -220,7 +209,7 @@ The bot includes an intelligent speaker identification system:
 | `DEEPGRAM_API_KEY` | Deepgram API key for transcription | Required |
 | `AI_PROVIDER` | Explicit `openai`, `gemini`, `claude`, or `auto` (Gemini > Claude > OpenAI by key presence) | auto |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude text generation | Empty; selected provider key required |
-| `GOOGLE_API_KEY` | Google API key for Gemini text generation and optional RAG embeddings | Empty; selected provider key required |
+| `GOOGLE_API_KEY` | Google API key for Gemini text generation | Empty; selected provider key required |
 | `OPENAI_API_KEY` | Official OpenAI Platform project API key for text generation | Empty; selected provider key required |
 | `MAX_FILE_SIZE_MB` | Maximum file size in MB | 2048 (2GB) |
 | `TEMP_DIR` | Directory for temporary files | ./temp |
@@ -235,12 +224,6 @@ The bot includes an intelligent speaker identification system:
 | `OPENAI_MODEL` | OpenAI Responses API model (project access required) | gpt-6.1-sol |
 | `OPENAI_REASONING_EFFORT` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` (must also be supported by any alternate model) | low |
 | `OPENAI_TIMEOUT_SECONDS` | Absolute deadline including all attempts (maximum two transient retries) | 120 |
-| `RAG_ENABLE_DEFAULT` | Enable automatic RAG indexing for all transcripts | false |
-| `RAG_EMBEDDING_MODEL` | Gemini embedding model for RAG | text-embedding-004 |
-| `RAG_CHUNK_SIZE` | Size of text chunks for RAG indexing | 400 |
-| `RAG_CHUNK_OVERLAP` | Overlap between chunks | 80 |
-| `RAG_RETRIEVAL_K` | Number of results to retrieve | 12 |
-| `RAG_SIMILARITY_THRESHOLD` | Minimum similarity score for results | 0.7 |
 | `POSTHOG_API_KEY` | PostHog API key for analytics | Optional |
 | `POSTHOG_HOST` | PostHog server URL | https://app.posthog.com |
 | `ZOOM_CLIENT_ID` | Zoom OAuth client id | Optional |
@@ -260,9 +243,7 @@ priority and only selects OpenAI when neither earlier key is present; it does no
 test whether those keys work or switch providers silently after failures.
 
 The OpenAI integration uses the Responses API for summaries, speaker names,
-questions, diagrams, and RAG text generation. Audio transcription still uses
-Deepgram and its separate billing. Optional RAG embeddings still use Google and
-need a working `GOOGLE_API_KEY`; selecting OpenAI does not migrate embeddings.
+and questions. Audio transcription still uses Deepgram and its separate billing.
 
 API keys charge the project/organization associated with that key, not a ChatGPT
 browser login. If your Pro account offers official API credits, first activate
@@ -391,7 +372,6 @@ The Telegram bot and Zoom backend should be deployed to a server with Docker:
 
 - `/start` - Show welcome message and instructions
 - `/help` - Show help information
-- `/diagram` - Create a diagram from a transcript (reply to a .txt file)
 - `/connect` - Connect your Zoom account for automatic recording processing
 - `/status` - Check that the Zoom integration is set up
 - `/disconnect` - How to disconnect your Zoom account
@@ -410,48 +390,6 @@ Ask questions about individual transcript files by simply replying to them:
 - "Who were the participants in this meeting?"
 - "What was discussed about the project timeline?"
 - "Summarize the key decisions made"
-
-### 🔍 RAG-Powered Meeting Search (NEW!)
-
-Search across all your transcripts using semantic search powered by ChromaDB and sentence transformers:
-
-**Features:**
-- 🧠 **Semantic Understanding**: Finds relevant information even if exact words don't match
-- 🎯 **Contextual Answers**: Combines information from multiple meetings
-- 📅 **Temporal Filtering**: Search within specific date ranges
-- 🗂️ **Automatic Indexing**: All transcripts are automatically indexed (when enabled)
-
-**Configuration:**
-Set `RAG_ENABLE_DEFAULT=true` in your `.env` file to enable automatic indexing of all transcripts.
-
-### 📊 Diagram Generation
-
-The bot supports creating visual diagrams from transcripts using AI:
-
-#### How to Use:
-1. **Get a transcript** by sending a video/audio file to the bot
-2. **Reply to the transcript file** with `/diagram` 
-3. **Get a beautiful diagram** showing the main topics and relationships
-
-#### Usage Examples:
-- `/diagram` - Creates a generic diagram based on conversation content
-- `/diagram show the decision flow` - Creates a diagram focused on decision points
-- `/diagram map the dependencies between services` - Creates a relationship diagram
-- `/diagram create a system architecture` - Creates a technical system diagram
-
-#### Diagram Types:
-The AI automatically chooses the best diagram type based on your content:
-- **Flowcharts**: For processes, workflows, and decision trees
-- **Relationship Maps**: For dependencies and connections
-- **Timelines**: For chronological events
-- **Hierarchies**: For layers and nested components
-- **Charts**: For numbers mentioned in the conversation
-
-#### Features:
-- 🤖 **AI-powered** diagram type selection based on content
-- 🎯 **Custom prompts** to guide what the diagram should show
-- 📊 **High-quality PNG images** optimized for sharing
-- 🔄 **Automatic cleanup** of temporary files
 
 ## Development
 
@@ -490,12 +428,7 @@ telegram-video-transcription/
 │   │   ├── summarization_service.py      # AI summarization service
 │   │   ├── speaker_identification_service.py # AI speaker name identification
 │   │   ├── question_answering_service.py # Q&A service for transcripts
-│   │   ├── diagram_service.py            # Diagram generation service
 │   │   ├── media_info_service.py         # Media metadata extraction
-│   │   ├── rag_indexing_service.py       # RAG indexing service
-│   │   ├── rag_query_service.py          # RAG search service
-│   │   ├── rag_storage_service.py        # RAG storage service
-│   │   ├── rag_intent_parser.py          # RAG query parser
 │   │   └── file_service.py               # File operations service
 │   └── mtproto_downloader.py      # Large file downloader via MTProto
 ├── analytics.py                   # PostHog analytics integration
@@ -525,11 +458,6 @@ telegram-video-transcription/
 - **Docs**: https://ai.google.dev/docs
 - **Models**: Gemini-2.5-Flash, Gemini-1.5-Pro, etc.
 
-### ChromaDB (Vector Database for RAG)
-- **Website**: https://www.trychroma.com/
-- **Docs**: https://docs.trychroma.com/
-- **Purpose**: Semantic search across meeting transcripts
-
 ## Contributing
 
 1. Fork the repository
@@ -552,7 +480,10 @@ For issues and questions:
 
 ## Changelog
 
-### v0.5.0 (Latest)
+### v0.6.0 (Latest)
+- **REMOVED**: Meeting memory (`/memory`, semantic search) and diagrams (`/diagram`). Nobody used them.
+
+### v0.5.0
 - **NEW**: 🔍 **RAG-Powered Meeting Search** - Semantic search across all transcripts using ChromaDB
 - **NEW**: 💬 **Transcript Q&A** - Ask questions about individual transcripts by replying to them
 - **NEW**: 📅 **Recording Date Tracking** - Automatically extracts and displays recording dates from media

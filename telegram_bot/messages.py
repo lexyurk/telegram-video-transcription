@@ -5,7 +5,7 @@ def welcome_message(ai_provider: str) -> str:
     return f"""
 🎥 **Video/Audio Transcription Bot** 🎙️
 
-Welcome! I'm your AI-powered transcription assistant. I can help you transcribe videos, create summaries, answer questions, and visualize meeting content using **{ai_provider}** and **Deepgram Nova-2**.
+Welcome! I'm your AI-powered transcription assistant. I can help you transcribe videos, create summaries and answer questions about them using **{ai_provider}** and **Deepgram Nova-2**.
 
 **✨ Core Capabilities:**
 
@@ -21,12 +21,6 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 • Get AI-powered answers using {ai_provider}
 • Examples: "What were the action items?", "Who participated?", "Summarize key decisions"
 
-📊 **Diagram Generation**
-• Create visual diagrams from transcripts
-• Reply to transcript with `/diagram` command
-• Custom prompts: `/diagram show decision flow`
-• Flowcharts, relationship maps, timelines, hierarchies and charts
-
 🔗 **Zoom Integration**
 • Connect your Zoom account to auto-process recordings
 • Receive transcripts in Telegram when meetings end
@@ -35,8 +29,6 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 **📋 Available Commands:**
 /start - Show this welcome message
 /help - Show detailed help and features
-/diagram - Create diagram from transcript (reply to .txt file)
-/memory - Toggle meeting memory for semantic search
 /connect - Connect Zoom account
 /status - Check that the Zoom integration is set up
 /disconnect - How to disconnect Zoom
@@ -79,22 +71,7 @@ Reply to any transcript file with your question:
 • "Summarize the key decisions"
 Powered by {ai_provider} for accurate answers.
 
-**4️⃣ Create Visual Diagrams**
-Reply to a transcript with `/diagram`:
-• `/diagram` - Auto-generate relevant diagram
-• `/diagram show decision flow` - Custom focus
-• `/diagram map relationships` - Relationship view
-Creates flowcharts, relationship maps, timelines, hierarchies and charts.
-
-**5️⃣ Meeting Memory (RAG Search)**
-Enable semantic search across all your meetings:
-• Toggle with `/memory` or `/memory on/off`
-• Search across multiple transcripts
-• Find information even if exact words don't match
-• Ask questions that span conversations
-When enabled, all transcripts are indexed automatically.
-
-**6️⃣ Zoom Integration**
+**4️⃣ Zoom Integration**
 Connect your Zoom account:
 • Auto-process cloud recordings
 • Get transcripts in Telegram when meetings end
@@ -104,8 +81,6 @@ Connect your Zoom account:
 
 /start - Welcome message with quick overview
 /help - This detailed help guide
-/diagram - Create diagram (reply to transcript)
-/memory - Toggle meeting memory (on/off/toggle)
 /connect - Link Zoom account
 /status - Check that the Zoom integration is set up
 /disconnect - How to disconnect Zoom
@@ -134,7 +109,6 @@ Telegram voice messages and video notes
 2. Wait for transcription (I'll show progress)
 3. Receive transcript file + summary
 4. Ask questions by replying to transcript
-5. Create diagrams with `/diagram` command
 
 **❓ Questions?**
 Just send me a file and I'll handle everything automatically!

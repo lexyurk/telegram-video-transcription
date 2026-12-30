@@ -32,6 +32,7 @@ from zoom_backend.db import (
     get_conn,
     get_connection_by_zoom_user_id,
     get_sent_audio,
+    get_speaker_labels,
     get_telegram_user_id_for_zoom_user,
     is_delivered,
     mark_audio_sent,
@@ -416,11 +417,11 @@ def _media_files(recording: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-async def _transcribe(parts: list[Part]) -> bool:
+async def _transcribe(parts: list[Part], diarize: bool) -> bool:
     """Transcribe all parts. Return False if one failed or nobody speaks in any."""
     service, next_speaker = TranscriptionService(), 0
     for part in parts:
-        text, part.segments = await service.transcribe_with_segments(part.path)
+        text, part.segments = await service.transcribe_with_segments(part.path, diarize)
         if text is None:
             # Do not deliver a transcript with a hole. A later event tries again.
             return False
@@ -543,6 +544,9 @@ async def process_recording(
             )
             with get_conn(get_settings().zoom_db_path) as conn:
                 sent = get_sent_audio(conn, meeting_uuid)
+                speaker_labels = get_speaker_labels(
+                    conn, telegram_user_id, get_settings().enable_diarization
+                )
             unsent = []
             for number, part in enumerate(parts, 1):
                 if any(is_same_recording(part.file, file) for file in sent):
@@ -562,7 +566,7 @@ async def process_recording(
                 which = f" (part {', '.join(unsent)})" if len(parts) > 1 else ""
                 audio_note = f"\n⚠️ The audio file{which} could not be sent."
 
-            if not await _transcribe(parts):
+            if not await _transcribe(parts, speaker_labels):
                 await send_message(
                     chat_id, "⚠️ Could not create transcript from Zoom recording."
                 )
@@ -572,9 +576,12 @@ async def process_recording(
             track("zoom_recording_transcribed", {"chars": chars})
             participants: list[str] = []
             try:
-                participants = await _apply_speaker_names(
-                    recording, parts, access_token, meeting_uuid
-                )
+                if speaker_labels:
+                    participants = await _apply_speaker_names(
+                        recording, parts, access_token, meeting_uuid
+                    )
+                else:
+                    participants = await fetch_participants(access_token, meeting_uuid)
             except Exception as e:
                 # Names are optional. Still deliver the transcript.
                 logger.warning("Failed to apply Zoom speaker names: {}", e)

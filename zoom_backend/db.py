@@ -35,6 +35,14 @@ def ensure_db(path: str) -> None:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS delivered_meetings (zoom_meeting_uuid TEXT PRIMARY KEY)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_settings (
+                telegram_user_id INTEGER PRIMARY KEY,
+                speaker_labels INTEGER NOT NULL
+            )
+            """
+        )
         # Migration: add bridge_chat_id column to zoom_connections if missing
         _migrate_add_bridge_chat_id(conn)
 
@@ -229,6 +237,29 @@ def update_tokens_by_zoom_user_id(
             zoom_user_id,
         ),
     )
+
+
+def set_speaker_labels(
+    conn: sqlite3.Connection, telegram_user_id: int, enabled: bool
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO user_settings(telegram_user_id, speaker_labels) VALUES(?, ?)
+        ON CONFLICT(telegram_user_id) DO UPDATE SET speaker_labels=excluded.speaker_labels
+        """,
+        (telegram_user_id, enabled),
+    )
+
+
+def get_speaker_labels(
+    conn: sqlite3.Connection, telegram_user_id: int | None, default: bool
+) -> bool:
+    """Tell if this person wants speaker labels; `default` if they never chose."""
+    row = conn.execute(
+        "SELECT speaker_labels FROM user_settings WHERE telegram_user_id = ?",
+        (telegram_user_id,),
+    ).fetchone()
+    return bool(row[0]) if row else default
 
 
 # --- Bridge functions ---

@@ -95,7 +95,6 @@ async def test_real_sdk_streams_upload_and_closes_file(
         enable_smart_format=False,
         enable_punctuation=True,
         enable_paragraphs=True,
-        enable_diarization=True,
         enable_filler_words=False,
         enable_profanity_filter=True,
     )
@@ -187,6 +186,39 @@ async def test_real_sdk_streams_upload_and_closes_file(
     )
 
 
+@pytest.mark.parametrize("diarize", [True, False])
+@pytest.mark.asyncio
+async def test_speaker_labels_are_requested_only_when_wanted(
+    tmp_path, monkeypatch, diarize
+):
+    media = tmp_path / "audio.mp3"
+    media.write_bytes(b"audio")
+    monkeypatch.setattr(
+        "telegram_bot.services.transcription_service.get_settings",
+        lambda: SimpleNamespace(
+            deepgram_model="nova-2",
+            enable_smart_format=True,
+            enable_punctuation=True,
+            enable_paragraphs=True,
+            enable_filler_words=True,
+            enable_profanity_filter=False,
+        ),
+    )
+    asked = []
+
+    def receive(request):
+        asked.append(request.url.params["diarize"])
+        return httpx.Response(200, json={"results": RESULTS})
+
+    with httpx.Client(transport=httpx.MockTransport(receive)) as http_client:
+        service = TranscriptionService.__new__(TranscriptionService)
+        service.client = DeepgramClient(api_key="test-only", httpx_client=http_client)
+        service.timeout_seconds = 300
+        text = await service.transcribe_audio(str(media), diarize)
+    assert asked == [str(diarize).lower()]
+    assert text == ("Speaker 1: Hello there." if diarize else "Hello there.")
+
+
 @pytest.mark.parametrize("entrypoint", ["transcribe_audio", "transcribe_with_segments"])
 @pytest.mark.asyncio
 async def test_cancelling_async_caller_keeps_file_open_until_worker_finishes(
@@ -222,7 +254,6 @@ async def test_cancelling_async_caller_keeps_file_open_until_worker_finishes(
         enable_smart_format=True,
         enable_punctuation=True,
         enable_paragraphs=True,
-        enable_diarization=True,
         enable_filler_words=True,
         enable_profanity_filter=False,
     )

@@ -9,11 +9,11 @@ A Telegram bot that transcribes video and audio files using Deepgram AI and crea
 - 💬 **Transcript Q&A**: Ask questions about individual transcript files by replying to them
 - 📅 **Recording Date Tracking**: Adds the date of the Telegram message or Zoom recording to the transcript
 - 🌍 **Automatic Language Detection**: No need to specify language - Deepgram detects automatically
-- 🎙️ **Speaker Diarization**: Identifies different speakers in conversations
+- 🎙️ **Speaker Diarization**: Identifies different speakers in conversations. Each person can turn it off in `/settings`
 - 👥 **Smart Speaker Names**: AI-powered detection of actual speaker names from conversations
 - ✨ **Smart Formatting**: Automatic punctuation, paragraphs, and number formatting
 - 📄 **Enhanced Transcripts**: Speaker labels, timestamps, and professional formatting
-- 📝 **Smart Summaries**: Creates summaries with action points automatically
+- 📝 **Smart Summaries**: Under each uploaded file, choose the transcript only or a transcript and a summary with action points
 - 🚀 **Large File Support**: Handles files up to **2GB** using MTProto (Telegram's actual limit!)
 - 📊 **Progress Tracking**: Real-time download progress for large files
 - 🔒 **Secure**: Environment-based configuration for API keys
@@ -48,14 +48,14 @@ Bot commands:
 
 ### Processing Pipeline
 
-1. **File Upload**: Upload video/audio files up to 2GB
+1. **File Upload**: Upload video/audio files up to 2GB, then choose the transcript only or the transcript and a summary
 2. **Download**: Uses Bot API for small files (<50MB) or MTProto for large files
 3. **Media Analysis**: Reads the duration
-4. **Transcription**: Deepgram Nova-2 with speaker diarization and smart formatting
+4. **Transcription**: Deepgram Nova-2 with smart formatting, and speaker diarization unless you turned it off
 5. **Speaker Identification**: AI analyzes conversation to identify actual speaker names
 6. **Name Replacement**: Replaces "Speaker 0" with real names like "Alexander"
-7. **Summarization**: AI creates summaries with action points in the same language
-8. **Delivery**: Sends transcript file and formatted summary with recording date
+7. **Summarization**: If you asked for it, AI creates summaries with action points in the same language
+8. **Delivery**: Sends the transcript file with the recording date, and the summary
 
 ### Speaker Identification
 
@@ -215,7 +215,7 @@ The bot includes an intelligent speaker identification system:
 | `TEMP_DIR` | Directory for temporary files | ./temp |
 | `LOG_LEVEL` | Logging level (DEBUG, INFO, WARNING, ERROR) | INFO |
 | `DEEPGRAM_MODEL` | Deepgram model to use | nova-2 |
-| `ENABLE_DIARIZATION` | Enable speaker identification | true |
+| `ENABLE_DIARIZATION` | Speaker labels for people who did not choose in `/settings` | true |
 | `ENABLE_PUNCTUATION` | Enable automatic punctuation | true |
 | `ENABLE_PARAGRAPHS` | Enable paragraph formatting | true |
 | `ENABLE_SMART_FORMAT` | Enable smart formatting | true |
@@ -232,7 +232,7 @@ The bot includes an intelligent speaker identification system:
 | `ZOOM_WEBHOOK_SECRET` | Zoom webhook secret token | Optional |
 | `STATE_SECRET` | JWT secret to sign OAuth state | Optional |
 | `BACKEND_BASE_URL` | Public base URL of FastAPI backend | Optional |
-| `ZOOM_DB_PATH` | Path to SQLite DB for Zoom integration | ./temp/zoom_integration.sqlite3 |
+| `ZOOM_DB_PATH` | Path to SQLite DB for the Zoom integration and user settings | ./temp/zoom_integration.sqlite3 |
 
 ### OpenAI text generation and billing
 
@@ -363,15 +363,19 @@ The Telegram bot and Zoom backend should be deployed to a server with Docker:
 1. **Start the bot** by running it with one of the methods above
 2. **Find your bot** on Telegram and start a conversation
 3. **Send a video or audio file** to the bot
-4. **Wait for processing** - the bot will show progress updates
-5. **Receive results**:
+4. **Choose** the transcript only, or the transcript and a summary
+5. **Wait for processing** - the bot will show progress updates
+6. **Receive results**:
    - Transcript as a downloadable .txt file
-   - Summary with action points as a formatted message
+   - Summary with action points as a formatted message, if you chose it
+
+Files are processed one at a time. Zoom recordings always come with a summary.
 
 ### Bot Commands
 
 - `/start` - Show welcome message and instructions
 - `/help` - Show help information
+- `/settings` - Turn speaker labels (diarization) on or off for your files and Zoom recordings
 - `/connect` - Connect your Zoom account for automatic recording processing
 - `/status` - Check that the Zoom integration is set up
 - `/disconnect` - How to disconnect your Zoom account
@@ -481,6 +485,8 @@ For issues and questions:
 ## Changelog
 
 ### v0.6.0 (Latest)
+- **NEW**: Choose the transcript only, or the transcript and a summary, under each uploaded file
+- **NEW**: `/settings` - Turn speaker labels on or off
 - **REMOVED**: Meeting memory (`/memory`, semantic search) and diagrams (`/diagram`). Nobody used them.
 
 ### v0.5.0

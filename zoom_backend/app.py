@@ -426,7 +426,8 @@ async def _transcribe(parts: list[Part], diarize: bool) -> bool:
             # Do not deliver a transcript with a hole. A later event tries again.
             return False
         part.transcript = text
-        next_speaker = part.renumber_speakers(next_speaker)
+        if diarize:
+            next_speaker = part.renumber_speakers(next_speaker)
     return any(part.transcript for part in parts)
 
 

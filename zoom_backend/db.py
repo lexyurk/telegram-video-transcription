@@ -8,6 +8,8 @@ from typing import Any
 def ensure_db(path: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with sqlite3.connect(path) as conn:
+        # The bot and the Zoom backend start together. Let one finish first.
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS users (

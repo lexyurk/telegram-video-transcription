@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from telegram import Update
+from telegram.error import TimedOut
 from telegram.ext import Application
 from telegram.request import BaseRequest
 
@@ -38,6 +39,7 @@ class FakeTelegram(BaseRequest):
 
     def __init__(self):
         self.calls, self.errors, self.sent = [], {}, 100
+        self.timeouts = []
 
     read_timeout = 5
 
@@ -51,6 +53,9 @@ class FakeTelegram(BaseRequest):
         name = url.rsplit("/", 1)[1]
         data = request_data.json_parameters if request_data else {}
         self.calls.append((name, data))
+        for text in self.timeouts:
+            if text in data.get("text", ""):
+                raise TimedOut()
         if name in self.errors:
             body = {"ok": False, "description": self.errors[name]}
             return 400, json.dumps(body).encode()
@@ -86,7 +91,7 @@ class Harness:
         del message["document"]
         await self.send(message=message)
 
-    async def tap(self, data, message_id=50, file=None, message=None):
+    async def tap(self, data, message_id=50, file=None, message=None, user=USER):
         if message is None:
             message = {
                 "message_id": message_id,
@@ -100,7 +105,7 @@ class Harness:
         await self.send(
             callback_query={
                 "id": str(self.updates),
-                "from": USER,
+                "from": user,
                 "chat_instance": "c",
                 "data": data,
                 "message": message,
@@ -286,12 +291,12 @@ async def test_missing_file_asks_to_send_it_again(harness, message):
 
 async def test_settings_turn_speaker_labels_off_and_on(harness):
     await harness.command("/settings")
-    assert buttons(harness.telegram.named("sendMessage")[0]) == ["speaker_labels:off"]
+    assert buttons(harness.telegram.named("sendMessage")[0]) == ["speaker_labels:off:7"]
 
-    await harness.tap("speaker_labels:off")
+    await harness.tap("speaker_labels:off:7")
     assert harness.speaker_labels() is False
     assert buttons(harness.telegram.named("editMessageText")[-1]) == [
-        "speaker_labels:on"
+        "speaker_labels:on:7"
     ]
     await harness.tap("file:transcript", file=upload())
     await harness.finish()
@@ -302,7 +307,7 @@ async def test_settings_turn_speaker_labels_off_and_on(harness):
     )
     namer.assert_not_awaited()
 
-    await harness.tap("speaker_labels:on")
+    await harness.tap("speaker_labels:on:7")
     assert harness.speaker_labels() is True
     await harness.tap("file:transcript", message_id=51, file=upload())
     await harness.finish()
@@ -312,6 +317,75 @@ async def test_settings_turn_speaker_labels_off_and_on(harness):
 
 async def test_double_tap_in_settings_is_harmless(harness):
     harness.telegram.errors["editMessageText"] = "Message is not modified"
-    await harness.tap("speaker_labels:off")
-    await harness.tap("speaker_labels:off")
+    await harness.tap("speaker_labels:off:7")
+    await harness.tap("speaker_labels:off:7")
     assert harness.speaker_labels() is False
+
+
+@pytest.mark.parametrize(
+    "step", ["Identifying speakers", "Creating summary", "ready above"]
+)
+async def test_failed_status_update_does_not_lose_the_result(harness, step):
+    harness.telegram.timeouts = [step]
+    await harness.tap("file:summary", file=upload())
+    await harness.finish()
+    assert len(harness.telegram.named("sendDocument")) == 1
+    assert any("Sum" in t for t in harness.telegram.texts())
+    assert not any("Error processing" in t for t in harness.telegram.texts())
+
+
+async def test_outcome_arrives_even_if_the_status_message_is_deleted(harness):
+    harness.telegram.errors["editMessageText"] = "Message to edit not found"
+    await harness.tap(
+        "file:transcript", message={"message_id": 50, "date": 0, "chat": CHAT}
+    )
+    await harness.finish()
+    assert "send it again" in harness.telegram.named("sendMessage")[-1]["text"]
+
+
+async def test_settings_belong_to_the_person_who_opened_them(harness):
+    await harness.tap("speaker_labels:off:7", user={**USER, "id": 8})
+    assert harness.speaker_labels() is True
+    assert not harness.telegram.named("editMessageText")
+    [answer] = harness.telegram.named("answerCallbackQuery")
+    assert "your own" in answer["text"]
+
+
+async def test_results_stay_in_their_forum_topic(harness):
+    topic = {"message_thread_id": 42, "is_topic_message": True}
+    prompt = {
+        "message_id": 50,
+        "date": 1767348001,
+        "chat": {"id": -100, "type": "supergroup", "title": "Team", "is_forum": True},
+        "from": BOT,
+        "reply_to_message": {**upload(), **topic},
+        **topic,
+    }
+    await harness.tap("file:summary", message=prompt)
+    await harness.finish()
+    results = harness.telegram.named("sendDocument") + harness.telegram.named(
+        "sendMessage"
+    )
+    assert [str(r["message_thread_id"]) for r in results] == ["42", "42"]
+
+
+async def test_slow_answer_does_not_block_buttons(harness):
+    release = asyncio.Event()
+
+    async def answer(*_):
+        await release.wait()
+        return "Because"
+
+    questions = harness.bot.question_answering_service
+    questions.answer_question_about_transcript.side_effect = answer
+    transcript = upload(9)
+    transcript["document"]["file_name"] = "transcript_1.txt"
+    question = {**upload(), "text": "Why?", "reply_to_message": transcript}
+    del question["document"]
+    with patch.object(bot_module, "_read_document", AsyncMock(return_value="Hi")):
+        await asyncio.wait_for(harness.send(message=question), 1)
+        await asyncio.wait_for(harness.tap("speaker_labels:off:7"), 1)
+        assert harness.speaker_labels() is False
+        release.set()
+        await harness.finish()
+    assert any("Because" in t for t in harness.telegram.texts())

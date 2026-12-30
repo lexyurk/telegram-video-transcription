@@ -215,7 +215,8 @@ def test_speaker_labels_can_be_turned_off(two_parts, post_event, servers, monkey
     async def transcribe(path, diarize):
         asked.append(diarize)
         with open(path) as audio:
-            return {"first": "Morning", "second": "Back again"}[audio.read()], []
+            texts = {"first": "Speaker 1: is a title", "second": "Speaker 2: too"}
+            return texts[audio.read()], []
 
     with get_conn(backend.get_settings().zoom_db_path) as conn:
         set_speaker_labels(conn, 111, False)
@@ -226,7 +227,9 @@ def test_speaker_labels_can_be_turned_off(two_parts, post_event, servers, monkey
     assert asked == [False, False]
     documents = [body for method, body in servers.sent if method == "sendDocument"]
     assert len(documents) == 2
-    assert all("\n\nMorning\n\nBack again\r\n" in body for body in documents)
+    assert all(
+        "\n\nSpeaker 1: is a title\n\nSpeaker 2: too\r\n" in body for body in documents
+    )
     # They only serve to name speakers, so nothing waits for them.
     servers.sleep.assert_not_awaited()
     # The copy for the bridge chat still says who took part.

@@ -3,6 +3,8 @@
 import os
 import sqlite3
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -77,6 +79,23 @@ class TestBridgeMigration:
             assert columns.count("bridge_chat_id") == 1
         finally:
             os.unlink(path)
+
+    def test_two_services_can_upgrade_the_database_together(self, tmp_path):
+        """The bot and the Zoom backend start at the same moment."""
+        for attempt in range(20):
+            path = str(tmp_path / f"{attempt}.sqlite3")
+            ensure_db(path)
+            with sqlite3.connect(path) as conn:
+                conn.execute("ALTER TABLE zoom_connections DROP COLUMN bridge_chat_id")
+            start = Barrier(2)
+
+            def upgrade(path=path, start=start):
+                start.wait()
+                ensure_db(path)
+
+            with ThreadPoolExecutor(2) as pool:
+                for result in [pool.submit(upgrade) for _ in range(2)]:
+                    result.result()
 
     def test_bridge_chat_id_defaults_to_null(self):
         path = _make_db()

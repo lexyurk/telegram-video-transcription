@@ -53,7 +53,7 @@ class TranscriptionService:
                 request=_ReplayableFileBody(audio_file), **options
             )
 
-    async def _transcribe(self, file_path: str) -> dict[str, Any]:
+    async def _transcribe(self, file_path: str, diarize: bool) -> dict[str, Any]:
         """Transcribe a file and return the first channel of the Deepgram results."""
         settings = get_settings()
         file_size_mb = Path(file_path).stat().st_size / (1024 * 1024)
@@ -69,7 +69,7 @@ class TranscriptionService:
             smart_format=settings.enable_smart_format,
             punctuate=settings.enable_punctuation,
             paragraphs=settings.enable_paragraphs,
-            diarize=settings.enable_diarization,
+            diarize=diarize,
             filler_words=settings.enable_filler_words,
             profanity_filter=settings.enable_profanity_filter,
             request_options={"timeout_in_seconds": timeout},
@@ -80,23 +80,26 @@ class TranscriptionService:
         logger.info("Detected language: {}", channel.get("detected_language"))
         return channel["alternatives"][0]
 
-    async def transcribe_audio(self, file_path: str) -> str | None:
-        """Return the transcript with speaker labels, or None if there is none."""
-        transcript, _ = await self.transcribe_with_segments(file_path)
+    async def transcribe_audio(
+        self, file_path: str, diarize: bool = True
+    ) -> str | None:
+        """Return the transcript, or None if there is none.
+
+        `diarize` separates the speakers and labels them.
+        """
+        transcript, _ = await self.transcribe_with_segments(file_path, diarize)
         return transcript or None
 
     async def transcribe_with_segments(
-        self, file_path: str
+        self, file_path: str, diarize: bool = True
     ) -> tuple[str | None, list[dict[str, Any]]]:
         """Return the transcript and its {start, end, speaker, text} segments.
 
         The transcript is None after a failure and empty without speech.
         """
         try:
-            alternative = await self._transcribe(file_path)
-            transcript = _format_transcript(
-                alternative, get_settings().enable_diarization
-            )
+            alternative = await self._transcribe(file_path, diarize)
+            transcript = _format_transcript(alternative, diarize)
             if alternative.get("words") and not transcript:
                 raise ValueError("Deepgram returned speech without a transcript")
             return transcript, _extract_segments(alternative)

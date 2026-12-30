@@ -11,9 +11,9 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 
 🎬 **Transcription & Summarization**
 • Transcribe video/audio files up to **2GB** in size
-• Automatic speaker diarization (identifies who spoke)
+• Speaker labels that show who spoke (turn them off in /settings)
 • Smart speaker name detection from conversation
-• AI-generated summaries with action points
+• Optional AI summaries with action points
 • Adds the date of your message to the transcript
 
 💬 **Transcript Q&A**
@@ -29,6 +29,7 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 **📋 Available Commands:**
 /start - Show this welcome message
 /help - Show detailed help and features
+/settings - Turn speaker labels on or off
 /connect - Connect Zoom account
 /status - Check that the Zoom integration is set up
 /disconnect - How to disconnect Zoom
@@ -38,7 +39,7 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 • **Audio:** MP3, WAV, AAC, FLAC, OGG, M4A, WMA
 
 **🚀 Quick Start:**
-Just send me any video or audio file and I'll transcribe it for you!
+Just send me any video or audio file and choose: transcript only, or transcript + summary.
         """
 
 
@@ -51,13 +52,13 @@ def help_message(ai_provider: str) -> str:
 **1️⃣ Transcribe Audio & Video**
 Send me any media file (up to 2GB) and I'll:
 • Extract audio and transcribe it using Deepgram Nova-2
-• Identify different speakers automatically
+• Identify different speakers (turn this off in /settings)
 • Detect actual speaker names from conversation
-• Add timestamps and professional formatting
+• Add punctuation and paragraphs
 • Add the date of your message to the transcript
 
 **2️⃣ Generate Smart Summaries**
-After transcription, I'll create:
+If you choose "Transcript + summary", I'll also create:
 • Concise summary of main topics
 • Action items and decisions
 • Key discussion points
@@ -81,6 +82,7 @@ Connect your Zoom account:
 
 /start - Welcome message with quick overview
 /help - This detailed help guide
+/settings - Turn speaker labels on or off
 /connect - Link Zoom account
 /status - Check that the Zoom integration is set up
 /disconnect - How to disconnect Zoom
@@ -100,16 +102,16 @@ Telegram voice messages and video notes
 
 ✅ Files up to 2GB are supported
 ✅ Automatic language detection (no setup needed)
-✅ Speaker diarization enabled by default
+✅ Speaker labels are on by default. Without them you get plain text
 ✅ Progress updates during processing
 
 **🚀 Getting Started:**
 
 1. Send any video/audio file
-2. Wait for transcription (I'll show progress)
-3. Receive transcript file + summary
+2. Choose transcript only, or transcript + summary
+3. Wait for the result (I'll show progress)
 4. Ask questions by replying to transcript
 
 **❓ Questions?**
-Just send me a file and I'll handle everything automatically!
+Just send me a file and I'll guide you from there!
         """

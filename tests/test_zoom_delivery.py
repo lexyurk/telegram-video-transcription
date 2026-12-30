@@ -18,6 +18,7 @@ from zoom_backend.db import (
     get_conn,
     mark_delivered,
     save_connection,
+    set_speaker_labels,
     upsert_user,
 )
 
@@ -202,6 +203,39 @@ async def test_event_during_processing_takes_over_only_after_a_failure(
     assert len(runs) == (1 if first_delivers else 2)
 
 
+def test_speaker_labels_can_be_turned_off(two_parts, post_event, servers, monkeypatch):
+    from zoom_backend import app as backend
+
+    monkeypatch.setattr("zoom_backend.app.get_bridge_chat_id", lambda *_: 999)
+    servers.participants = [{"name": "Alice"}, {"name": "Bob"}]
+    asked = []
+    # Zoom has no transcripts yet.
+    servers.files = {"/rec/first": "first", "/rec/second": "second"}
+
+    async def transcribe(path, diarize):
+        asked.append(diarize)
+        with open(path) as audio:
+            texts = {"first": "Speaker 1: is a title", "second": "Speaker 2: too"}
+            return texts[audio.read()], []
+
+    with get_conn(backend.get_settings().zoom_db_path) as conn:
+        set_speaker_labels(conn, 111, False)
+    with patch.object(
+        backend.TranscriptionService, "transcribe_with_segments", side_effect=transcribe
+    ):
+        post_event("recording.completed")
+    assert asked == [False, False]
+    documents = [body for method, body in servers.sent if method == "sendDocument"]
+    assert len(documents) == 2
+    assert all(
+        "\n\nSpeaker 1: is a title\n\nSpeaker 2: too\r\n" in body for body in documents
+    )
+    # They only serve to name speakers, so nothing waits for them.
+    servers.sleep.assert_not_awaited()
+    # The copy for the bridge chat still says who took part.
+    assert any("Alice" in body and "Bob" in body for _, body in servers.sent)
+
+
 def test_bridge_copy_is_deleted(post_event, servers, temp_dir, monkeypatch):
     monkeypatch.setattr("zoom_backend.app.get_bridge_chat_id", lambda *_: 999)
     post_event("recording.completed")
@@ -292,7 +326,7 @@ def two_parts(post_event, servers):
         "/rec/second.vtt": _vtt("Bob", "Alice"),
     }
 
-    async def transcribe(path):
+    async def transcribe(path, diarize):
         with open(path) as audio:
             return results[audio.read()]
 
@@ -612,13 +646,13 @@ async def test_part_named_by_an_event_during_processing_is_included(
     transcribe = service.transcribe_with_segments.side_effect
     queued = []
 
-    async def publish_second_part(path):
+    async def publish_second_part(path, diarize):
         if not queued:
             RECORDING["recording_files"] = PARTS
             event = backend.deliver_recording("m", "host", 222, second)
             queued.append(asyncio.create_task(event))
             await asyncio.sleep(0)
-        return await transcribe(path)
+        return await transcribe(path, diarize)
 
     with (
         patch.dict(RECORDING, recording_files=first),

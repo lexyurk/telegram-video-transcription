@@ -9,6 +9,8 @@ from typing import NamedTuple
 
 from loguru import logger
 from telegram import (
+    BotCommand,
+    CallbackQuery,
     Document,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -16,8 +18,10 @@ from telegram import (
     Update,
     User,
 )
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -39,10 +43,13 @@ from telegram_bot.services import (
 from telegram_bot.temp_files import temp_files
 from telegram_bot.text import split_message
 from zoom_backend.db import (
+    ensure_db,
     get_bridge_chat_id,
     get_conn,
     get_connection_by_telegram_user_id,
+    get_speaker_labels,
     set_bridge_chat_id,
+    set_speaker_labels,
     upsert_user,
 )
 
@@ -67,6 +74,31 @@ SUPPORTED_EXTENSIONS = {
 }
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+
+# What Telegram shows in the command menu.
+COMMANDS = [
+    BotCommand("start", "What this bot does"),
+    BotCommand("help", "Detailed help"),
+    BotCommand("settings", "Turn speaker labels on or off"),
+    BotCommand("connect", "Connect your Zoom account"),
+    BotCommand("status", "Check the Zoom integration"),
+    BotCommand("disconnect", "How to disconnect Zoom"),
+    BotCommand("bridge", "Forward Zoom transcripts to this chat"),
+]
+
+# Data of the buttons under an uploaded file.
+TRANSCRIPT_ONLY = "file:transcript"
+TRANSCRIPT_AND_SUMMARY = "file:summary"
+FILE_CHOICES = InlineKeyboardMarkup(
+    [
+        [InlineKeyboardButton("📄 Transcript only", callback_data=TRANSCRIPT_ONLY)],
+        [
+            InlineKeyboardButton(
+                "📋 Transcript + summary", callback_data=TRANSCRIPT_AND_SUMMARY
+            )
+        ],
+    ]
+)
 
 
 class IncomingMedia(NamedTuple):
@@ -140,6 +172,32 @@ async def _send_long_markdown(
         )
 
 
+async def _report(
+    context: ContextTypes.DEFAULT_TYPE, message: Message, text: str
+) -> None:
+    """Show the outcome in the status message, or in a new one if that fails.
+
+    Never raises: by now the work is done or has failed, and this must not change it.
+    """
+    chat_id = message.chat.id
+    try:
+        await context.bot.edit_message_text(
+            text, chat_id, message.message_id, parse_mode="Markdown"
+        )
+        return
+    except TelegramError as e:
+        logger.warning(f"Failed to update the status message: {e}")
+    in_topic = getattr(message, "is_topic_message", False)
+    try:
+        await context.bot.send_message(
+            chat_id,
+            text.replace("*", "").replace("\\", ""),
+            message_thread_id=message.message_thread_id if in_topic else None,
+        )
+    except TelegramError as e:
+        logger.error(f"Failed to report the outcome: {e}")
+
+
 class TelegramTranscriptionBot:
     """Main bot class for handling Telegram interactions with large file support."""
 
@@ -152,9 +210,14 @@ class TelegramTranscriptionBot:
         self.question_answering_service = QuestionAnsweringService()
         self.media_info_service = MediaInfoService()
         self.mtproto_downloader = MTProtoDownloader()
+        # Files are processed one at a time: the server is small.
+        self._file_lock = asyncio.Lock()
+        # Messages whose button was pressed, so that a double tap starts one job.
+        self._started: set[tuple[int, int]] = set()
 
     async def initialize(self) -> None:
         """Initialize the bot services."""
+        ensure_db(get_settings().zoom_db_path)
         await self.mtproto_downloader.initialize()
         logger.info("Bot services initialized")
 
@@ -327,6 +390,82 @@ class TelegramTranscriptionBot:
                 {"bridge_active": bool(current_bridge)},
             )
 
+    async def settings_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Show this person's settings."""
+        user = update.effective_user
+        self._identify_telegram_user(user)
+        text, keyboard = self._settings_view(
+            user.id, self._wants_speaker_labels(user.id)
+        )
+        await update.message.reply_text(
+            text, parse_mode="Markdown", reply_markup=keyboard
+        )
+        analytics.capture(tg_distinct_id(user.id), "command_settings")
+
+    async def handle_settings_button(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Save the setting that the pressed button names."""
+        query = update.callback_query
+        user_id = update.effective_user.id
+        _, choice, owner = query.data.split(":")
+        if owner != str(user_id):
+            await self._answer(query, "Send /settings to change your own settings.")
+            return
+        enabled = choice == "on"
+        with get_conn(get_settings().zoom_db_path) as conn:
+            set_speaker_labels(conn, user_id, enabled)
+        analytics.capture(
+            tg_distinct_id(user_id), "speaker_labels_changed", {"enabled": enabled}
+        )
+        await self._answer(query, f"Speaker labels are {choice}.")
+        text, keyboard = self._settings_view(user_id, enabled)
+        try:
+            await query.edit_message_text(
+                text, parse_mode="Markdown", reply_markup=keyboard
+            )
+        except TelegramError as e:
+            # A double tap changes nothing, which Telegram reports as an error.
+            logger.debug(f"Settings message not updated: {e}")
+
+    @staticmethod
+    def _settings_view(
+        user_id: int, speaker_labels: bool
+    ) -> tuple[str, InlineKeyboardMarkup]:
+        if speaker_labels:
+            state, effect = "on", "Transcripts show who said what."
+            button = InlineKeyboardButton(
+                "Turn speaker labels off", callback_data=f"speaker_labels:off:{user_id}"
+            )
+        else:
+            state, effect = "off", "Transcripts are plain text without speakers."
+            button = InlineKeyboardButton(
+                "Turn speaker labels on", callback_data=f"speaker_labels:on:{user_id}"
+            )
+        text = (
+            f"⚙️ **Settings**\n\n"
+            f"👥 Speaker labels (diarization): **{state}**\n{effect}\n\n"
+            f"This applies to your next files and Zoom recordings."
+        )
+        return text, InlineKeyboardMarkup([[button]])
+
+    @staticmethod
+    def _wants_speaker_labels(user_id: int) -> bool:
+        settings = get_settings()
+        with get_conn(settings.zoom_db_path) as conn:
+            return get_speaker_labels(conn, user_id, settings.enable_diarization)
+
+    @staticmethod
+    async def _answer(query: CallbackQuery, text: str | None = None) -> None:
+        """Stop the button's loading animation, and show a short notice."""
+        try:
+            await query.answer(text)
+        except TelegramError as e:
+            # Telegram refuses answers to old taps, for example after a restart.
+            logger.debug(f"Button tap not answered: {e}")
+
     async def help_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
@@ -396,7 +535,7 @@ class TelegramTranscriptionBot:
 
             await _send_long_markdown(
                 processing_msg.edit_text,
-                partial(context.bot.send_message, chat_id=update.effective_chat.id),
+                partial(processing_msg.reply_text, do_quote=False),
                 f"🤖 **Answer about transcript:**\n\n"
                 f"❓ **Question:** {question}\n\n"
                 f"💡 **Answer:**\n{answer}",
@@ -421,7 +560,7 @@ class TelegramTranscriptionBot:
     async def handle_file(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
-        """Validate an uploaded file, then transcribe it."""
+        """Validate an uploaded file, then ask what to make from it."""
         user_id = update.effective_user.id
         distinct_id = tg_distinct_id(user_id)
         # Identify user even if they didn't run /start
@@ -492,54 +631,109 @@ class TelegramTranscriptionBot:
             )
             return
 
+        # The button handler finds the file through this reply.
+        await update.message.reply_text(
+            f"🎬 **{self._escape_markdown(media.file_name)}**\n\n"
+            f"📁 Size: {file_size_mb:.1f}MB\n"
+            f"What do you need?",
+            parse_mode="Markdown",
+            do_quote=True,
+            reply_markup=FILE_CHOICES,
+        )
+
+    async def handle_file_choice(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Process the file above the pressed button."""
+        query = update.callback_query
+        processing_msg = query.message
+        key = (processing_msg.chat.id, processing_msg.message_id)
+        if key in self._started:
+            await self._answer(query)
+            return
+        self._started.add(key)
+        await self._answer(query)
+
+        # Telegram leaves the file out if it was deleted, or if the message is old.
+        file_message = getattr(processing_msg, "reply_to_message", None)
+        media = file_message and _incoming_media(file_message)
+        if not media:
+            await _report(
+                context,
+                processing_msg,
+                "❌ I can no longer find this file. Please send it again.",
+            )
+            return
+
+        user_id = update.effective_user.id
+        distinct_id = tg_distinct_id(user_id)
+        file_size_mb = (media.file_size or 0) / (1024 * 1024)
         escaped_file_name = self._escape_markdown(media.file_name)
         status_header = (
             f"🔄 **Processing {escaped_file_name}**\n\n📁 Size: {file_size_mb:.1f}MB\n"
         )
-        processing_msg = await update.message.reply_text(
-            f"{status_header}⏳ This will take a few minutes...", parse_mode="Markdown"
-        )
-        with temp_files() as paths:
-            try:
-                await self._process_media(
-                    update,
-                    context,
-                    processing_msg,
-                    status_header,
-                    escaped_file_name,
-                    file_size_mb,
-                    paths,
-                )
-            except Exception as e:
-                logger.exception(f"Error processing file for user {user_id}")
-                await processing_msg.edit_text(
-                    f"❌ **Error processing {escaped_file_name}**\n\n"
-                    f"Error: {str(e)}\n\n"
-                    f"Please try again with a different file.",
-                    parse_mode="Markdown",
-                )
-                analytics.capture(
-                    distinct_id, "processing_error", {"error": str(e)[:200]}
-                )
+        step = "This will take a few minutes..."
+        if self._file_lock.locked():
+            step = "Waiting for another file to finish..."
+        try:
+            await processing_msg.edit_text(
+                f"{status_header}⏳ {step}", parse_mode="Markdown"
+            )
+        except TelegramError as e:
+            logger.warning(f"Failed to show that a file was accepted: {e}")
+
+        async with self._file_lock:
+            with temp_files() as paths:
+                try:
+                    await self._process_media(
+                        file_message,
+                        context,
+                        user_id,
+                        processing_msg,
+                        status_header,
+                        escaped_file_name,
+                        file_size_mb,
+                        paths,
+                        with_summary=query.data == TRANSCRIPT_AND_SUMMARY,
+                    )
+                except Exception as e:
+                    logger.exception(f"Error processing file for user {user_id}")
+                    await _report(
+                        context,
+                        processing_msg,
+                        f"❌ **Error processing {escaped_file_name}**\n\n"
+                        f"Error: {str(e)}\n\n"
+                        f"Please try again with a different file.",
+                    )
+                    analytics.capture(
+                        distinct_id, "processing_error", {"error": str(e)[:200]}
+                    )
 
     async def _process_media(
         self,
-        update: Update,
+        file_message: Message,
         context: ContextTypes.DEFAULT_TYPE,
+        user_id: int,
         processing_msg: Message,
         status_header: str,
         escaped_file_name: str,
         file_size_mb: float,
         paths: list[str],
+        with_summary: bool,
     ) -> None:
-        """Download a file, then send its transcript and summary."""
-        chat_id = update.effective_chat.id
-        distinct_id = tg_distinct_id(update.effective_user.id)
+        """Download a file, then send its transcript and, if asked, a summary."""
+        chat_id = file_message.chat.id
+        distinct_id = tg_distinct_id(user_id)
+        speaker_labels = self._wants_speaker_labels(user_id)
 
         async def show_status(step: str) -> None:
-            await processing_msg.edit_text(
-                f"{status_header}{step}", parse_mode="Markdown"
-            )
+            try:
+                await processing_msg.edit_text(
+                    f"{status_header}{step}", parse_mode="Markdown"
+                )
+            except TelegramError as e:
+                # Progress is not worth losing the work for.
+                logger.debug(f"Progress update failed: {e}")
 
         last_progress = 0
 
@@ -549,20 +743,18 @@ class TelegramTranscriptionBot:
             # Update every 10% to avoid rate limits
             if progress >= last_progress + 10:
                 last_progress = progress
-                try:
-                    await show_status(f"📥 Downloading... {progress}%")
-                except Exception as e:
-                    logger.debug(f"Progress update failed: {e}")
+                await show_status(f"📥 Downloading... {progress}%")
 
         await show_status("📥 Downloading...")
         media_path = await self.mtproto_downloader.download_file_by_message(
-            chat_id, update.message.message_id, show_download_progress
+            chat_id, file_message.message_id, show_download_progress
         )
         if not media_path:
-            await processing_msg.edit_text(
+            await _report(
+                context,
+                processing_msg,
                 f"❌ **Failed to download {escaped_file_name}**\n\n"
                 f"Could not download the file. Please try again.",
-                parse_mode="Markdown",
             )
             return
         paths.append(media_path)
@@ -573,35 +765,45 @@ class TelegramTranscriptionBot:
         analytics.capture(distinct_id, "download_succeeded", file_stats)
 
         await show_status("🎙️ Transcribing...")
-        analytics.capture(distinct_id, "transcription_started", file_stats)
-        transcript = await self.transcription_service.transcribe_audio(media_path)
+        analytics.capture(
+            distinct_id,
+            "transcription_started",
+            {**file_stats, "summary": with_summary, "speaker_labels": speaker_labels},
+        )
+        transcript = await self.transcription_service.transcribe_audio(
+            media_path, speaker_labels
+        )
         if not transcript:
-            await processing_msg.edit_text(
+            await _report(
+                context,
+                processing_msg,
                 f"❌ **Could not transcribe {escaped_file_name}**\n\n"
                 f"This might be due to audio quality or format issues.\n"
                 f"Please try with a different file.",
-                parse_mode="Markdown",
             )
             analytics.capture(distinct_id, "transcription_failed")
             return
 
-        await show_status("👥 Identifying speakers...")
-        transcript = await self.speaker_identification_service.process_transcript_with_speaker_names(
-            transcript
-        )
+        if speaker_labels:
+            await show_status("👥 Identifying speakers...")
+            transcript = await self.speaker_identification_service.process_transcript_with_speaker_names(
+                transcript
+            )
 
-        recording_date = update.message.date.strftime("%B %d, %Y at %H:%M")
+        recording_date = file_message.date.strftime("%B %d, %Y at %H:%M")
         transcript_filename = f"transcript_{datetime.now():%Y%m%d_%H%M%S}.txt"
         transcript_path = await self.file_service.create_text_file(
             f"Recording Date: {recording_date}\n\n{transcript}", transcript_filename
         )
         paths.append(transcript_path)
 
-        await show_status("📝 Creating summary...")
+        if with_summary:
+            await show_status("📝 Creating summary...")
         with open(transcript_path, "rb") as transcript_file:
-            await context.bot.send_document(
-                chat_id=chat_id,
+            # Replying keeps the result in its forum topic.
+            await processing_msg.reply_document(
                 document=transcript_file,
+                do_quote=False,
                 filename=transcript_filename,
                 caption=f"📄 **Transcript ready!**\n\nFrom: {escaped_file_name}",
                 parse_mode="Markdown",
@@ -612,20 +814,30 @@ class TelegramTranscriptionBot:
             {"transcript_chars": len(transcript), **duration},
         )
 
+        if not with_summary:
+            await _report(
+                context,
+                processing_msg,
+                f"✅ **{escaped_file_name} transcribed!**\n\n"
+                f"📄 Transcript is ready above.",
+            )
+            return
+
         summary = await self.summarization_service.create_summary_with_action_points(
             transcript, recording_date=recording_date
         )
         if not summary:
-            await processing_msg.edit_text(
+            await _report(
+                context,
+                processing_msg,
                 f"✅ **{escaped_file_name} transcribed!**\n\n"
                 f"📄 Transcript is ready above.\n"
                 f"⚠️ Summary generation failed, but you have the full transcript.",
-                parse_mode="Markdown",
             )
             analytics.capture(distinct_id, "summary_failed")
             return
 
-        send_message = partial(context.bot.send_message, chat_id=chat_id)
+        send_message = partial(processing_msg.reply_text, do_quote=False)
         # Telegram classic Markdown uses single * for bold
         await _send_long_markdown(
             send_message,
@@ -633,11 +845,10 @@ class TelegramTranscriptionBot:
             f"📋 *Summary & Action Points*\n\n{summary}",
             "📋 *Summary & Action Points (Part {part})*",
         )
-        await _send_markdown(
-            processing_msg.edit_text,
+        await _report(
+            context,
+            processing_msg,
             f"✅ **{escaped_file_name} processed successfully!**\n\n"
-            f"📄 Transcript and summary are ready above.",
-            f"✅ {escaped_file_name} processed successfully!\n\n"
             f"📄 Transcript and summary are ready above.",
         )
         analytics.capture(
@@ -750,10 +961,19 @@ class TelegramTranscriptionBot:
         # Command handlers
         application.add_handler(CommandHandler("start", self.start_command))
         application.add_handler(CommandHandler("help", self.help_command))
+        application.add_handler(CommandHandler("settings", self.settings_command))
         application.add_handler(CommandHandler("connect", self.connect_command))
         application.add_handler(CommandHandler("status", self.status_command))
         application.add_handler(CommandHandler("disconnect", self.disconnect_command))
         application.add_handler(CommandHandler("bridge", self.bridge_command))
+
+        application.add_handler(
+            CallbackQueryHandler(self.handle_settings_button, r"^speaker_labels:")
+        )
+        # Files and answers take long. Do not block other messages meanwhile.
+        application.add_handler(
+            CallbackQueryHandler(self.handle_file_choice, r"^file:", block=False)
+        )
 
         # File handlers (documents, audio, video, voice, video notes)
         application.add_handler(MessageHandler(filters.Document.ALL, self.handle_file))
@@ -764,7 +984,9 @@ class TelegramTranscriptionBot:
 
         # Handle text messages (including transcript questions)
         application.add_handler(
-            MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_text_message)
+            MessageHandler(
+                filters.TEXT & ~filters.COMMAND, self.handle_text_message, block=False
+            )
         )
 
     async def run(self) -> None:
@@ -786,6 +1008,10 @@ class TelegramTranscriptionBot:
 
             # Initialize and start the bot
             await application.initialize()
+            try:
+                await application.bot.set_my_commands(COMMANDS)
+            except TelegramError as e:
+                logger.warning(f"Failed to update the command menu: {e}")
             await application.start()
 
             # Start polling

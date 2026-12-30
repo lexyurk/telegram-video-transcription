@@ -29,11 +29,9 @@ from telegram_bot.config import get_settings
 from telegram_bot.messages import help_message, welcome_message
 from telegram_bot.mtproto_downloader import MTProtoDownloader
 from telegram_bot.services import (
-    DiagramService,
     FileService,
     MediaInfoService,
     QuestionAnsweringService,
-    RAGStorageService,
     SpeakerIdentificationService,
     SummarizationService,
     TranscriptionService,
@@ -151,10 +149,8 @@ class TelegramTranscriptionBot:
         self.summarization_service = SummarizationService()
         self.speaker_identification_service = SpeakerIdentificationService()
         self.file_service = FileService()
-        self.diagram_service = DiagramService()
         self.question_answering_service = QuestionAnsweringService()
         self.media_info_service = MediaInfoService()
-        self.rag_storage_service = RAGStorageService()
         self.mtproto_downloader = MTProtoDownloader()
 
     async def initialize(self) -> None:
@@ -331,81 +327,6 @@ class TelegramTranscriptionBot:
                 {"bridge_active": bool(current_bridge)},
             )
 
-    async def memory_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Toggle RAG indexing (semantic memory) for this user."""
-        user_id = update.effective_user.id
-        chat_id = update.effective_chat.id
-        distinct_id = tg_distinct_id(user_id)
-
-        self._identify_telegram_user(update.effective_user)
-
-        # Check current status
-        current_status = self.rag_storage_service.is_indexing_enabled(user_id, chat_id)
-
-        # If command has arguments, treat as enable/disable
-        if context.args:
-            arg = context.args[0].lower()
-            if arg in ["on", "enable", "enabled", "true", "1", "yes"]:
-                self.rag_storage_service.set_indexing_enabled(user_id, chat_id, True)
-                await update.message.reply_text(
-                    "✅ **Meeting Memory Enabled**\n\n"
-                    "Your transcripts will now be automatically indexed for semantic search. "
-                    "You can search across all your meetings and ask questions that span multiple conversations.\n\n"
-                    "Use `/memory off` to disable."
-                )
-                analytics.capture(distinct_id, "command_rag_enable")
-                return
-            elif arg in ["off", "disable", "disabled", "false", "0", "no"]:
-                self.rag_storage_service.set_indexing_enabled(user_id, chat_id, False)
-                await update.message.reply_text(
-                    "❌ **Meeting Memory Disabled**\n\n"
-                    "Your future transcripts will not be indexed. "
-                    "Existing indexed data remains available.\n\n"
-                    "Use `/memory on` to enable."
-                )
-                analytics.capture(distinct_id, "command_rag_disable")
-                return
-
-        # No valid argument, show status and toggle
-        new_status = not current_status
-        self.rag_storage_service.set_indexing_enabled(user_id, chat_id, new_status)
-
-        if new_status:
-            status_message = """
-✅ **Meeting Memory Enabled**
-
-Your transcripts will now be automatically indexed for semantic search across all your meetings.
-
-**What this means:**
-• All future transcripts are indexed into ChromaDB
-• Search across multiple meetings semantically
-• Ask questions that span conversations
-• Find information even if exact words don't match
-
-**Usage:**
-Use `/memory off` to disable indexing
-            """
-            analytics.capture(distinct_id, "command_rag_toggle_on")
-        else:
-            status_message = """
-❌ **Meeting Memory Disabled**
-
-Your future transcripts will not be indexed for search.
-
-**What this means:**
-• New transcripts won't be added to search index
-• Existing indexed data remains available
-• You can still use transcript Q&A by replying to files
-
-**Usage:**
-Use `/memory on` to enable indexing
-            """
-            analytics.capture(distinct_id, "command_rag_toggle_off")
-
-        await update.message.reply_text(status_message.strip(), parse_mode="Markdown")
-
     async def help_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
@@ -418,129 +339,6 @@ Use `/memory on` to enable indexing
         logger.info(f"User {user.id} requested help")
         self._identify_telegram_user(user)
         analytics.capture(tg_distinct_id(user.id), "command_help")
-
-    async def diagram_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Handle the /diagram command."""
-        user_id = update.effective_user.id
-        distinct_id = tg_distinct_id(user_id)
-        # Identify user even if they didn't run /start
-        self._identify_telegram_user(update.effective_user)
-
-        replied_message = update.message.reply_to_message
-        if not replied_message:
-            await update.message.reply_text(
-                "📊 **Diagram Command Usage**\n\n"
-                "To create a diagram from a transcript:\n"
-                "1. Reply to a transcript file with `/diagram`\n"
-                "2. Or reply with `/diagram <custom prompt>`\n\n"
-                "**Examples:**\n"
-                "• `/diagram` - Creates a generic diagram\n"
-                "• `/diagram show the decision flow` - Creates a diagram focused on decisions\n"
-                "• `/diagram map the dependencies between services` - Creates a relationship diagram\n\n"
-                "The diagram will be generated based on the transcript content! 🎨",
-                parse_mode="Markdown",
-            )
-            analytics.capture(distinct_id, "diagram_usage_help_shown")
-            return
-
-        document = replied_message.document
-        if not document or not (document.file_name or "").endswith(".txt"):
-            await update.message.reply_text(
-                "❌ **Please reply to a transcript file**\n\n"
-                "The `/diagram` command works with transcript files (.txt) that I generated earlier.\n"
-                "Reply to a transcript file with `/diagram` to create a diagram!",
-                parse_mode="Markdown",
-            )
-            if document:
-                analytics.capture(
-                    distinct_id,
-                    "diagram_error_not_txt",
-                    {"file_name": document.file_name},
-                )
-            else:
-                analytics.capture(distinct_id, "diagram_error_no_document")
-            return
-
-        custom_prompt = " ".join(context.args) if context.args else None
-        analytics.capture(
-            distinct_id,
-            "diagram_requested",
-            {"has_custom_prompt": bool(custom_prompt)},
-        )
-        processing_msg = await update.message.reply_text(
-            "📊 **Creating diagram from transcript...**\n\n"
-            "🔄 This will take a moment...",
-            parse_mode="Markdown",
-        )
-
-        with temp_files() as paths:
-            try:
-                transcript = await _read_document(document)
-                if not transcript.strip():
-                    await processing_msg.edit_text(
-                        "❌ **Empty transcript file**\n\n"
-                        "The transcript file appears to be empty. Please try with a different file.",
-                        parse_mode="Markdown",
-                    )
-                    analytics.capture(distinct_id, "diagram_error_empty_transcript")
-                    return
-
-                prompt_text = (
-                    f" with custom prompt: '{custom_prompt}'" if custom_prompt else ""
-                )
-                await processing_msg.edit_text(
-                    f"📊 **Creating diagram from transcript{prompt_text}...**\n\n"
-                    "🎨 Generating diagram...",
-                    parse_mode="Markdown",
-                )
-                diagram_path = (
-                    await self.diagram_service.create_diagram_from_transcript(
-                        transcript, custom_prompt
-                    )
-                )
-                if not diagram_path:
-                    await processing_msg.edit_text(
-                        "❌ **Failed to generate diagram**\n\n"
-                        "Could not create a diagram from the transcript. This might be due to:\n"
-                        "• Complex transcript content\n"
-                        "• AI model limitations\n"
-                        "• Technical issues\n\n"
-                        "Please try again or use a different transcript.",
-                        parse_mode="Markdown",
-                    )
-                    analytics.capture(distinct_id, "diagram_failed")
-                    return
-                paths.append(diagram_path)
-
-                caption = "📊 **Diagram Generated!**\n\n"
-                if custom_prompt:
-                    caption += f"Based on: {custom_prompt}\n"
-                caption += f"From: {document.file_name}"
-                with open(diagram_path, "rb") as diagram_file:
-                    await context.bot.send_photo(
-                        chat_id=update.effective_chat.id,
-                        photo=diagram_file,
-                        caption=caption,
-                        parse_mode="Markdown",
-                    )
-                await processing_msg.edit_text(
-                    "✅ **Diagram created successfully!**\n\n"
-                    "📊 Check the diagram above!",
-                    parse_mode="Markdown",
-                )
-                logger.info(f"Successfully created diagram for user {user_id}")
-                analytics.capture(distinct_id, "diagram_succeeded")
-            except Exception as e:
-                logger.exception(f"Error creating diagram for user {user_id}")
-                await processing_msg.edit_text(
-                    f"❌ **Error creating diagram**\n\n"
-                    f"Error: {str(e)}\n\n"
-                    f"Please try again with a different transcript.",
-                    parse_mode="Markdown",
-                )
-                analytics.capture(distinct_id, "diagram_error", {"error": str(e)[:200]})
 
     async def handle_transcript_question(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
@@ -952,8 +750,6 @@ Use `/memory on` to enable indexing
         # Command handlers
         application.add_handler(CommandHandler("start", self.start_command))
         application.add_handler(CommandHandler("help", self.help_command))
-        application.add_handler(CommandHandler("diagram", self.diagram_command))
-        application.add_handler(CommandHandler("memory", self.memory_command))
         application.add_handler(CommandHandler("connect", self.connect_command))
         application.add_handler(CommandHandler("status", self.status_command))
         application.add_handler(CommandHandler("disconnect", self.disconnect_command))

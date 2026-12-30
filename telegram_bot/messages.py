@@ -54,7 +54,7 @@ Send me any media file (up to 2GB) and I'll:
 • Extract audio and transcribe it using Deepgram Nova-2
 • Identify different speakers (turn this off in /settings)
 • Detect actual speaker names from conversation
-• Add timestamps and professional formatting
+• Add punctuation and paragraphs
 • Add the date of your message to the transcript
 
 **2️⃣ Generate Smart Summaries**
@@ -113,5 +113,5 @@ Telegram voice messages and video notes
 4. Ask questions by replying to transcript
 
 **❓ Questions?**
-Just send me a file and I'll handle everything automatically!
+Just send me a file and I'll guide you from there!
         """

@@ -12,7 +12,6 @@ A Telegram bot that transcribes video and audio files using Deepgram AI and crea
 - 🎙️ **Speaker Diarization**: Identifies different speakers in conversations. Each person can turn it off in `/settings`
 - 👥 **Smart Speaker Names**: AI-powered detection of actual speaker names from conversations
 - ✨ **Smart Formatting**: Automatic punctuation, paragraphs, and number formatting
-- 📄 **Enhanced Transcripts**: Speaker labels, timestamps, and professional formatting
 - 📝 **Smart Summaries**: Under each uploaded file, choose the transcript only or a transcript and a summary with action points
 - 🚀 **Large File Support**: Handles files up to **2GB** using MTProto (Telegram's actual limit!)
 - 📊 **Progress Tracking**: Real-time download progress for large files
@@ -49,7 +48,7 @@ Bot commands:
 ### Processing Pipeline
 
 1. **File Upload**: Upload video/audio files up to 2GB, then choose the transcript only or the transcript and a summary
-2. **Download**: Uses Bot API for small files (<50MB) or MTProto for large files
+2. **Download**: Downloads the file over MTProto
 3. **Media Analysis**: Reads the duration
 4. **Transcription**: Deepgram Nova-2 with smart formatting, and speaker diarization unless you turned it off
 5. **Speaker Identification**: AI analyzes conversation to identify actual speaker names

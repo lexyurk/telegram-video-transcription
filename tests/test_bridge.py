@@ -3,8 +3,9 @@
 import os
 import sqlite3
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -80,22 +81,29 @@ class TestBridgeMigration:
         finally:
             os.unlink(path)
 
-    def test_two_services_can_upgrade_the_database_together(self, tmp_path):
+    def test_two_services_can_upgrade_the_database_together(
+        self, tmp_path, monkeypatch
+    ):
         """The bot and the Zoom backend start at the same moment."""
-        for attempt in range(20):
-            path = str(tmp_path / f"{attempt}.sqlite3")
-            ensure_db(path)
-            with sqlite3.connect(path) as conn:
-                conn.execute("ALTER TABLE zoom_connections DROP COLUMN bridge_chat_id")
-            start = Barrier(2)
+        path = str(tmp_path / "old.sqlite3")
+        ensure_db(path)
+        with sqlite3.connect(path) as conn:
+            conn.execute("ALTER TABLE zoom_connections DROP COLUMN bridge_chat_id")
 
-            def upgrade(path=path, start=start):
-                start.wait()
-                ensure_db(path)
+        class SlowConnection(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if sql.startswith("ALTER"):
+                    # Give the other service time to look for the column too.
+                    time.sleep(0.1)
+                return super().execute(sql, *args)
 
-            with ThreadPoolExecutor(2) as pool:
-                for result in [pool.submit(upgrade) for _ in range(2)]:
-                    result.result()
+        monkeypatch.setattr(
+            "zoom_backend.db.sqlite3.connect",
+            partial(sqlite3.connect, factory=SlowConnection),
+        )
+        with ThreadPoolExecutor(2) as pool:
+            for result in [pool.submit(ensure_db, path) for _ in range(2)]:
+                result.result()
 
     def test_bridge_chat_id_defaults_to_null(self):
         path = _make_db()

@@ -103,15 +103,15 @@ jobs:
       - run: |
           docker tag transcription-ci "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:$GITHUB_SHA"
-          if docker pull --quiet "$IMAGE:main"; then
+          if result=$(docker pull --quiet "$IMAGE:main" 2>&1); then
             published=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:main")
             order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$published...$GITHUB_SHA" --jq .status)
             if [[ $order != ahead && $order != identical ]]; then
               echo "::notice::Not published as main: $published is newer. This commit is $order."
               exit 0
             fi
-          elif ((GITHUB_RUN_ATTEMPT > 1)); then
-            echo "::error::Could not read the published image, so it may be newer than this one."
+          elif [[ $result != *"main: not found"* ]]; then
+            echo "::error::Could not read the published image, so it may be newer: $result"
             exit 1
           fi
           docker tag transcription-ci "$IMAGE:main"

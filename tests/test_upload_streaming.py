@@ -75,14 +75,11 @@ class ReadGuard:
         self.file.close()
 
 
-@pytest.mark.parametrize("entrypoint", ["transcribe_audio", "transcribe_with_segments"])
 @pytest.mark.parametrize(
     "outcome", ["success", "failure", "retry-status", "disconnect-after-upload"]
 )
 @pytest.mark.asyncio
-async def test_real_sdk_streams_upload_and_closes_file(
-    tmp_path, monkeypatch, entrypoint, outcome
-):
+async def test_real_sdk_streams_upload_and_closes_file(tmp_path, monkeypatch, outcome):
     """Exercise actual Deepgram -> HTTPX encoding, not a mocked SDK method."""
     media = tmp_path / "large.mp4"
     file_size = 64 * 1024 * 1024 + 17
@@ -165,17 +162,12 @@ async def test_real_sdk_streams_upload_and_closes_file(
         service = TranscriptionService.__new__(TranscriptionService)
         service.client = DeepgramClient(api_key="test-only", httpx_client=http_client)
         service.timeout_seconds = 1234
-        result = await getattr(service, entrypoint)(str(media))
+        result = await service.transcribe_audio(str(media))
 
     if outcome in ("failure", "disconnect-after-upload"):
-        assert result == (None if entrypoint == "transcribe_audio" else (None, []))
-    elif entrypoint == "transcribe_audio":
-        assert result == "Speaker 1: Hello there."
+        assert result is None
     else:
-        assert result == (
-            "Speaker 1: Hello there.",
-            [{"start": 1.0, "end": 2.0, "speaker": 1, "text": "Hello there."}],
-        )
+        assert result == "Speaker 1: Hello there."
     assert len(opened) == 1
     assert opened[0].read_sizes
     assert opened[0].closed
@@ -219,10 +211,9 @@ async def test_speaker_labels_are_requested_only_when_wanted(
     assert text == ("Speaker 1: Hello there." if diarize else "Hello there.")
 
 
-@pytest.mark.parametrize("entrypoint", ["transcribe_audio", "transcribe_with_segments"])
 @pytest.mark.asyncio
 async def test_cancelling_async_caller_keeps_file_open_until_worker_finishes(
-    tmp_path, monkeypatch, entrypoint
+    tmp_path, monkeypatch
 ):
     import asyncio
 
@@ -270,7 +261,7 @@ async def test_cancelling_async_caller_keeps_file_open_until_worker_finishes(
         )
     )
     service.timeout_seconds = 3600
-    task = asyncio.create_task(getattr(service, entrypoint)(str(media)))
+    task = asyncio.create_task(service.transcribe_audio(str(media)))
     try:
         assert await asyncio.to_thread(started.wait, 2)
         task.cancel()

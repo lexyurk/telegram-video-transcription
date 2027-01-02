@@ -7,7 +7,7 @@ A Telegram bot that transcribes video and audio files using Deepgram AI and crea
 - 🎥 **Video & Audio Transcription**: Supports multiple formats (MP4, AVI, MOV, MP3, WAV, etc.)
 - 🤖 **AI-Powered**: Uses Deepgram Nova-2 for transcription and Google Gemini, Anthropic Claude or OpenAI for summaries
 - 💬 **Transcript Q&A**: Ask questions about individual transcript files by replying to them
-- 📅 **Recording Date Tracking**: Adds the date of the Telegram message or Zoom recording to the transcript
+- 📅 **Recording Date Tracking**: Adds the date of the Telegram message to the transcript
 - 🌍 **Automatic Language Detection**: No need to specify language - Deepgram detects automatically
 - 🎙️ **Speaker Diarization**: Identifies different speakers in conversations. Each person can turn it off in `/settings`
 - 👥 **Smart Speaker Names**: AI-powered detection of actual speaker names from conversations
@@ -19,21 +19,6 @@ A Telegram bot that transcribes video and audio files using Deepgram AI and crea
 - 📊 **Comprehensive Logging**: Detailed logging for monitoring and debugging
 - 🐳 **Docker Support**: Easy deployment with Docker containers
 - 📈 **Analytics**: PostHog integration for usage tracking and insights
-
-### 🔗 Zoom Integration (New)
-
-Connect your Zoom account and automatically receive audio + summaries in Telegram when a cloud recording finishes.
-
-Backend endpoints (FastAPI):
-- `GET /zoom/connect?telegram_chat_id=...&telegram_user_id=...` → Zoom OAuth URL
-- `GET /zoom/callback` → token exchange and mapping
-- `POST /webhooks/zoom` → CRC + signature verification + recording.completed processing
-- `POST /webhooks/zoom/deauth` → token cleanup on uninstall
-
-Bot commands:
-- `/connect` → deep-link to backend connect endpoint
-- `/status` → whether the backend is configured
-- `/disconnect` → instructions for uninstall
 
 ## Supported File Formats
 
@@ -159,37 +144,12 @@ The bot includes an intelligent speaker identification system:
    # Analytics (optional)
    POSTHOG_API_KEY=
    POSTHOG_HOST=https://app.posthog.com
-
-    # Zoom integration
-    ZOOM_CLIENT_ID=
-    ZOOM_CLIENT_SECRET=
-    ZOOM_REDIRECT=https://api.yourapp.com/zoom/callback
-    ZOOM_WEBHOOK_SECRET=
-    STATE_SECRET=
-    BACKEND_BASE_URL=https://api.yourapp.com
-    ZOOM_DB_PATH=./temp/zoom_integration.sqlite3
    ```
 
-2. **Run with Docker Compose** (includes bot, backend, reverse proxy, and cert renew):
+2. **Run the bot**:
    ```bash
-   docker-compose up --build -d
+   docker compose up --build -d telegram-bot
    ```
-
-3. **Configure Nginx for your domain**:
-   - Create config file at `./temp/nginx/api.conf` (copy from `scripts/nginx-zoom-backend.conf`)
-   - Edit `server_name` to your domain (e.g., `api.yourapp.com`)
-   - The reverse-proxy container loads configs from `./temp/nginx`
-
-4. **Issue TLS certificate (first time)**:
-   ```bash
-   # Replace with your actual domain
-   DOMAIN=api.yourapp.com
-   docker run --rm \
-     -v $(pwd)/temp/certs:/etc/letsencrypt \
-     -v $(pwd)/temp/www:/var/www/certbot \
-     certbot/certbot certonly --webroot -w /var/www/certbot -d $DOMAIN --agree-tos -m you@example.com --non-interactive
-   ```
-   - After success, add SSL config at `./temp/nginx/api-ssl.conf` (copy from `scripts/nginx-zoom-backend-ssl.conf`) and restart reverse proxy
 
 3. **View logs**:
    ```bash
@@ -223,15 +183,9 @@ The bot includes an intelligent speaker identification system:
 | `OPENAI_MODEL` | OpenAI Responses API model (project access required) | gpt-6.1-sol |
 | `OPENAI_REASONING_EFFORT` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` (must also be supported by any alternate model) | low |
 | `OPENAI_TIMEOUT_SECONDS` | Absolute deadline including all attempts (maximum two transient retries) | 120 |
+| `SETTINGS_DB_PATH` | SQLite file with each person's `/settings` | ./temp/settings.sqlite3 |
 | `POSTHOG_API_KEY` | PostHog API key for analytics | Optional |
 | `POSTHOG_HOST` | PostHog server URL | https://app.posthog.com |
-| `ZOOM_CLIENT_ID` | Zoom OAuth client id | Optional |
-| `ZOOM_CLIENT_SECRET` | Zoom OAuth client secret | Optional |
-| `ZOOM_REDIRECT` | Zoom redirect URL (must match app) | Optional |
-| `ZOOM_WEBHOOK_SECRET` | Zoom webhook secret token | Optional |
-| `STATE_SECRET` | JWT secret to sign OAuth state | Optional |
-| `BACKEND_BASE_URL` | Public base URL of FastAPI backend | Optional |
-| `ZOOM_DB_PATH` | Path to SQLite DB for the Zoom integration and user settings | ./temp/zoom_integration.sqlite3 |
 
 ### OpenAI text generation and billing
 
@@ -263,9 +217,7 @@ may require a larger caller limit or a different configured model.
 
 ### Docker services
 - `telegram-bot`: the Telegram bot process
-- `zoom-backend`: FastAPI backend with OAuth + webhooks
-- `reverse-proxy`: Nginx proxy for backend on 80/443 with ACME webroot
-- `certbot`: renews certificates periodically via webroot
+- `reverse-proxy`: Nginx for other products on the same server; the bot does not need it
 
 ## Deployment
 
@@ -346,15 +298,15 @@ npm install -g vercel
 vercel --prod
 ```
 
-### Telegram Bot & Backend (Docker)
+### Telegram Bot (Docker)
 
-The Telegram bot and Zoom backend should be deployed to a server with Docker:
+The bot runs on a server with Docker:
 
 1. Set up a VPS (e.g., DigitalOcean, AWS, Hetzner)
 2. Configure environment variables in `.env`
 3. Run with Docker Compose:
    ```bash
-   docker-compose up --build -d
+   docker compose up --build -d telegram-bot
    ```
 
 ## Usage
@@ -368,16 +320,13 @@ The Telegram bot and Zoom backend should be deployed to a server with Docker:
    - Transcript as a downloadable .txt file
    - Summary with action points as a formatted message, if you chose it
 
-Files are processed one at a time. Zoom recordings always come with a summary.
+Files are processed one at a time.
 
 ### Bot Commands
 
 - `/start` - Show welcome message and instructions
 - `/help` - Show help information
-- `/settings` - Turn speaker labels (diarization) on or off for your files and Zoom recordings
-- `/connect` - Connect your Zoom account for automatic recording processing
-- `/status` - Check that the Zoom integration is set up
-- `/disconnect` - How to disconnect your Zoom account
+- `/settings` - Turn speaker labels (diarization) on or off for your files
 - **Reply to transcript files** - Ask questions about a specific transcript by replying to the .txt file
 
 ### 💬 Transcript Q&A
@@ -483,7 +432,10 @@ For issues and questions:
 
 ## Changelog
 
-### v0.6.0 (Latest)
+### v0.7.0 (Latest)
+- **REMOVED**: Zoom integration (`/connect`, `/status`, `/disconnect`, `/bridge` and the web backend)
+
+### v0.6.0
 - **NEW**: Choose the transcript only, or the transcript and a summary, under each uploaded file
 - **NEW**: `/settings` - Turn speaker labels on or off
 - **REMOVED**: Meeting memory (`/memory`, semantic search) and diagrams (`/diagram`). Nobody used them.

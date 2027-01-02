@@ -21,18 +21,10 @@ Welcome! I'm your AI-powered transcription assistant. I can help you transcribe 
 • Get AI-powered answers using {ai_provider}
 • Examples: "What were the action items?", "Who participated?", "Summarize key decisions"
 
-🔗 **Zoom Integration**
-• Connect your Zoom account to auto-process recordings
-• Receive transcripts in Telegram when meetings end
-• Use `/connect` to link your account
-
 **📋 Available Commands:**
 /start - Show this welcome message
 /help - Show detailed help and features
 /settings - Turn speaker labels on or off
-/connect - Connect Zoom account
-/status - Check that the Zoom integration is set up
-/disconnect - How to disconnect Zoom
 
 **🎯 Supported Formats:**
 • **Video:** MP4, AVI, MOV, MKV, WMV, FLV, WebM
@@ -72,20 +64,11 @@ Reply to any transcript file with your question:
 • "Summarize the key decisions"
 Powered by {ai_provider} for accurate answers.
 
-**4️⃣ Zoom Integration**
-Connect your Zoom account:
-• Auto-process cloud recordings
-• Get transcripts in Telegram when meetings end
-• Use `/connect` to set up
-
 **📋 All Commands:**
 
 /start - Welcome message with quick overview
 /help - This detailed help guide
 /settings - Turn speaker labels on or off
-/connect - Link Zoom account
-/status - Check that the Zoom integration is set up
-/disconnect - How to disconnect Zoom
 
 **🎯 Supported Formats:**
 

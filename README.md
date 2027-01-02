@@ -456,6 +456,7 @@ For issues and questions:
   - To upgrade a server that ran it: remove the nginx configuration that points to `zoom-backend` and reload nginx first. Then run `docker rm -f zoom-backend`. In the other order, nginx fails at its next restart.
 - **NEW**: Merges to `main` are installed on the server automatically, with rollback
 - **FIXED**: A stopping bot finishes the files it is working on
+- **FIXED**: Summaries lost commas, quotes, `$` and `%`, and could list tasks that nobody took on
 
 ### v0.6.0
 - **NEW**: Choose the transcript only, or the transcript and a summary, under each uploaded file

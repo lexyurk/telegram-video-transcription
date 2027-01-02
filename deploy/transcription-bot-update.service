@@ -1,0 +1,8 @@
+[Unit]
+Description=Install the newest transcription bot release
+Wants=network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/root/telegram-video-transcription/deploy/release.sh update

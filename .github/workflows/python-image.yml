@@ -7,6 +7,7 @@ on:
       - ".dockerignore"
       - "Dockerfile"
       - "docker-compose.yml"
+      - "deploy/**"
       - "pyproject.toml"
       - "uv.lock"
       - "analytics.py"
@@ -20,6 +21,7 @@ on:
       - ".dockerignore"
       - "Dockerfile"
       - "docker-compose.yml"
+      - "deploy/**"
       - "pyproject.toml"
       - "uv.lock"
       - "analytics.py"
@@ -29,6 +31,11 @@ on:
 
 permissions:
   contents: read
+
+# On main, a newer merge replaces an older one that is still being built.
+concurrency:
+  group: python-image-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:
@@ -54,5 +61,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config --no-interpolate --no-env-resolution --quiet
-      - run: docker build --tag transcription-ci .
+      - run: >-
+          docker build --tag transcription-ci
+          --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       - run: docker run --rm --network none -v "$PWD/tests:/app/tests:ro" transcription-ci uv run --no-sync pytest -q -p no:cacheprovider
+      - if: github.event_name == 'push'
+        run: docker save transcription-ci | zstd -q -o image.tar.zst
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  release-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck deploy/*.sh
+      - run: deploy/test_release.sh
+
+  # Publishes the image that was tested. The server installs it within minutes: see deploy/.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, verify, release-script]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: zstd -dc image.tar.zst | docker load
+      - run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - run: |
+          for tag in "$GITHUB_SHA" main; do
+            docker tag transcription-ci "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

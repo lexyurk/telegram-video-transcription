@@ -91,6 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
@@ -102,8 +103,19 @@ jobs:
       - run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
         env:
           TOKEN: ${{ github.token }}
+      # Running an old workflow again must not replace a newer image.
       - run: |
-          for tag in "$GITHUB_SHA" main; do
-            docker tag transcription-ci "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
-          done
+          docker tag transcription-ci "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:$GITHUB_SHA"
+          if docker pull --quiet "$IMAGE:main"; then
+            published=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:main")
+            order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$published...$GITHUB_SHA" --jq .status)
+            if [[ $order != ahead && $order != identical ]]; then
+              echo "::error::$published is published already, and this commit is $order."
+              exit 1
+            fi
+          fi
+          docker tag transcription-ci "$IMAGE:main"
+          docker push "$IMAGE:main"
+        env:
+          GH_TOKEN: ${{ github.token }}

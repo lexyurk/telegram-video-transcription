@@ -300,14 +300,33 @@ vercel --prod
 
 ### Telegram Bot (Docker)
 
-The bot runs on a server with Docker:
+Every merge to `main` that changes the bot reaches the server by itself, a few minutes after CI passes:
 
-1. Set up a VPS (e.g., DigitalOcean, AWS, Hetzner)
-2. Configure environment variables in `.env`
-3. Run with Docker Compose:
-   ```bash
-   docker compose up --build -d telegram-bot
-   ```
+1. CI tests the Docker image and publishes that same image to `ghcr.io/lexyurk/telegram-video-transcription`.
+2. A timer on the server looks for a new image every 2 minutes and runs [`deploy/release.sh`](deploy/release.sh). It replaces only the `telegram-bot` container.
+3. The old bot first finishes the files it is working on (30 minutes at most).
+4. If the new bot does not start, or stops within 30 seconds, the script starts the previous release again and does not try the bad one again.
+
+On the server, in the repository folder:
+
+```bash
+deploy/release.sh status     # what is running
+deploy/release.sh rollback   # go back to the previous release, and stay there until the next merge
+deploy/release.sh retry      # install the release that was rolled back or rejected
+journalctl -u transcription-bot-update   # what happened
+```
+
+The server pulls without a login, so the package must be public (GitHub → Packages → Package settings). To set up a server with Docker and git, as root:
+
+```bash
+git clone https://github.com/lexyurk/telegram-video-transcription /root/telegram-video-transcription
+cd /root/telegram-video-transcription
+nano .env    # see Configuration
+mkdir temp && chown 1000:1000 temp    # the user inside the container
+cp deploy/transcription-bot-update.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now transcription-bot-update.timer
+```
 
 ## Usage
 
@@ -435,6 +454,8 @@ For issues and questions:
 ### v0.7.0 (Latest)
 - **REMOVED**: Zoom integration (`/connect`, `/status`, `/disconnect`, `/bridge` and the web backend)
   - To upgrade a server that ran it: remove the nginx configuration that points to `zoom-backend` and reload nginx first. Then run `docker rm -f zoom-backend`. In the other order, nginx fails at its next restart.
+- **NEW**: Merges to `main` are installed on the server automatically, with rollback
+- **FIXED**: A stopping bot finishes the files it is working on
 
 ### v0.6.0
 - **NEW**: Choose the transcript only, or the transcript and a summary, under each uploaded file

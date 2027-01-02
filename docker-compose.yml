@@ -1,5 +1,7 @@
 services:
   telegram-bot:
+    # On the server, deploy/release.sh points this tag at the released image.
+    image: transcription-bot:current
     build: .
     platform: linux/amd64
     container_name: telegram-transcription-bot
@@ -8,6 +10,8 @@ services:
     volumes:
       - ./temp:/app/temp
     restart: unless-stopped
+    # A stopping bot first finishes the files it is working on.
+    stop_grace_period: 30m
     command: ["uv", "run", "--no-sync", "python", "main.py"]
 
   # Serves other products on the same server. The bot does not need it.

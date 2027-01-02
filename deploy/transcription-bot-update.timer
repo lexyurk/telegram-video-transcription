@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a new transcription bot release every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

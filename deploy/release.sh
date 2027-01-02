@@ -32,6 +32,8 @@ checkout() {
   local commit
   commit=$(revision "$1") || return 1
   [[ -n $commit ]] || return 0 # an image built by hand
+  # A reboot during a checkout leaves a lock file that stops every later one.
+  find "$REPO_DIR/.git" -maxdepth 1 -name '*.lock' -mmin +10 -delete
   git -C "$REPO_DIR" cat-file -e "$commit^{commit}" 2>/dev/null ||
     git -C "$REPO_DIR" fetch --quiet origin "$commit" || return 1
   git -C "$REPO_DIR" checkout --quiet --detach "$commit"

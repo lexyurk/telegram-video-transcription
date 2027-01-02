@@ -136,6 +136,7 @@ release update || fail "update after that rollback"
 expect two "the rejected release stays rejected after a rollback"
 
 publish four "$good"
+touch -d '1 hour ago' "$REPO_DIR/.git/index.lock"
 mv "$work/origin" "$work/gone"
 release update && fail "a release without its commit was accepted"
 expect two "nothing changes when the commit cannot be fetched"

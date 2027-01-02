@@ -67,6 +67,8 @@ class TestSummarizationService:
             ("2 * 3, see [notes](x)", r"2 \* 3, see \[notes](x)"),
             ("**Unfinished", r"\*\*Unfinished"),
             ("**my_file**", "*my_file*"),
+            ("**Price: 3 * 500**, **ok**", r"Price: 3 \* 500, *ok*"),
+            (r"C:\**Reports**", r"C:\\*\*Reports\*\*"),
         ],
     )
     @pytest.mark.asyncio

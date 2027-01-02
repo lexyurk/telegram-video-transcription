@@ -16,10 +16,14 @@ def _telegram_markdown(text: str) -> str:
     for line in text.strip().split("\n"):
         line = re.sub(r"^(\s*)[*•]\s+", r"\1- ", line)
         line = re.sub(r"^#+\s+(.*)$", lambda m: f"**{m[1].replace('**', '')}**", line)
-        # Odd parts are inside ** **. Telegram does not allow escapes there.
-        parts = re.split(r"\*\*(.+?)\*\*", line)
-        parts[::2] = [re.sub(r"([_*`\[])", r"\\\1", part) for part in parts[::2]]
-        parts[1::2] = [f"*{part.replace('*', '')}*" for part in parts[1::2]]
+        # Odd parts are inside ** **. Telegram allows no escapes there, so a part with
+        # its own asterisk is not made bold. A bold part cannot follow a backslash.
+        parts = re.split(r"(?<!\\)\*\*(.+?)\*\*", line)
+        for i, part in enumerate(parts):
+            if i % 2 and "*" not in part:
+                parts[i] = f"*{part}*"
+            else:
+                parts[i] = re.sub(r"([_*`\[])", r"\\\1", part)
         lines.append("".join(parts))
     return "\n".join(lines)
 
@@ -112,7 +116,7 @@ Structure your response as:
 
 **Action Items**
 - [Person/Role] will [specific action] by [timeframe if mentioned]
-- Only tasks that someone took on or was asked to do. Something a person could do, or will have time for, is not a task
+- Only tasks that someone took on, or was asked to do and did not refuse. Something a person could do, or will have time for, is not a task
 - Include who is responsible for each action, and do not comment on missing deadlines
 - Prioritize urgent items first
 

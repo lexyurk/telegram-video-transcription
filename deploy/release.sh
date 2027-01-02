@@ -13,27 +13,39 @@ REMOTE_IMAGE=${REMOTE_IMAGE:-ghcr.io/lexyurk/telegram-video-transcription:main}
 STATE_DIR=${STATE_DIR:-/var/lib/transcription-bot}
 START_TIMEOUT=${START_TIMEOUT:-180} # seconds a release may take to start
 STEADY_TIME=${STEADY_TIME:-30}      # seconds it must then run without a restart
-CONTAINER=telegram-transcription-bot
-CURRENT=transcription-bot:current
-PREVIOUS=transcription-bot:previous
+CONTAINER=${CONTAINER:-telegram-transcription-bot}
+LOCAL_IMAGE=${LOCAL_IMAGE:-transcription-bot}
+CURRENT=$LOCAL_IMAGE:current   # what docker-compose.yml runs
+GOOD=$LOCAL_IMAGE:good         # the newest release that passed its check
+PREVIOUS=$LOCAL_IMAGE:previous # the good release before that
+REJECTED=$STATE_DIR/rejected   # image IDs that are not installed again
 REPO_DIR=${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
 log() { echo "$*" >&2; }
 image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true; }
 running_id() { docker inspect --format '{{.Image}}' "$CONTAINER" 2>/dev/null || true; }
 revision() { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1"; }
-state() { cat "$STATE_DIR/$1" 2>/dev/null || true; }
+is_rejected() { grep -qxF "$1" "$REJECTED" 2>/dev/null; }
 
-# Run an image with the docker-compose.yml of the same commit.
+# Check out the docker-compose.yml that belongs to an image.
+checkout() {
+  local commit
+  commit=$(revision "$1") || return 1
+  [[ -n $commit ]] || return 0 # an image built by hand
+  git -C "$REPO_DIR" cat-file -e "$commit^{commit}" 2>/dev/null ||
+    git -C "$REPO_DIR" fetch --quiet origin "$commit" || return 1
+  git -C "$REPO_DIR" checkout --quiet --detach "$commit"
+}
+
+in_place() {
+  local commit
+  commit=$(revision "$1")
+  [[ $(running_id) == "$1" && (-z $commit || $(git -C "$REPO_DIR" rev-parse HEAD) == "$commit") ]]
+}
+
 start() {
-  local image=$1 commit
-  commit=$(revision "$image")
-  if [[ -n $commit ]]; then
-    git -C "$REPO_DIR" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$REPO_DIR" fetch --quiet origin "$commit"
-    git -C "$REPO_DIR" checkout --quiet --detach "$commit"
-  fi
-  docker tag "$image" "$CURRENT"
-  docker compose --project-directory "$REPO_DIR" up --detach --no-deps --no-build --pull never telegram-bot
+  docker tag "$1" "$CURRENT" &&
+    docker compose --project-directory "$REPO_DIR" up --detach --no-deps --no-build --pull never telegram-bot
 }
 
 healthy() {
@@ -65,69 +77,82 @@ remove_old_images() {
   done
 }
 
-# The candidate file makes an interrupted release continue at the next run.
+# Each step below can be interrupted. The next run looks at the tags and the rejected list,
+# and continues from there.
+
+run_good() {
+  local good
+  good=$(image_id "$GOOD")
+  [[ -n $good ]] || { log "There is no good release to go back to."; return 1; }
+  in_place "$good" && return 0
+  log "Going back to $good ($(revision "$good"))"
+  checkout "$good" && start "$good" && healthy
+}
+
 install_image() {
-  local image=$1 running
-  running=$(running_id)
-  echo "$image" >"$STATE_DIR/candidate"
-  if [[ -n $running && $running != "$image" ]]; then
-    docker tag "$running" "$PREVIOUS"
-  fi
+  local image=$1
   log "Installing $image ($(revision "$image"))"
+  # Nothing has changed yet if this fails, so the next run tries again.
+  checkout "$image" || { log "Could not check out its commit."; return 1; }
   if start "$image" && healthy; then
-    rm -f "$STATE_DIR/candidate" "$STATE_DIR/rejected"
+    docker tag "$(image_id "$GOOD" | grep . || echo "$image")" "$PREVIOUS"
+    docker tag "$image" "$GOOD"
     remove_old_images
     log "Installed $image"
     return 0
   fi
   docker logs --tail 30 "$CONTAINER" >&2 || true
-  log "$image did not start. Going back to the previous release."
-  if start "$(image_id "$PREVIOUS")" && healthy; then
-    echo "$image" >"$STATE_DIR/rejected"
-    log "The previous release runs again. $image is not tried again."
-  else
-    log "The previous release does not start either, so the cause is probably not the release."
+  log "$image did not start."
+  echo "$image" >>"$REJECTED"
+  if ! run_good; then
+    log "The good release does not start either, so the cause may be something else. Trying again at the next run."
+    sed -i '$d' "$REJECTED"
   fi
-  rm -f "$STATE_DIR/candidate"
   return 1
 }
 
 update() {
-  local candidate newest
-  candidate=$(state candidate)
-  if [[ -n $candidate ]]; then
-    log "Continuing an interrupted release."
-    install_image "$candidate"
-  fi
-  docker pull --quiet "$REMOTE_IMAGE" >/dev/null
+  local newest
+  finish_rollback
+  docker pull --quiet "$REMOTE_IMAGE" >/dev/null || { run_good; return 1; }
   newest=$(image_id "$REMOTE_IMAGE")
-  if [[ $newest == "$(running_id)" || $newest == "$(state rejected)" ]]; then
-    return 0
+  if [[ $newest == "$(image_id "$GOOD")" ]] || is_rejected "$newest"; then
+    run_good
+  else
+    install_image "$newest"
   fi
-  install_image "$newest"
+}
+
+# A rollback is a good release that is on the rejected list.
+finish_rollback() {
+  local good
+  good=$(image_id "$GOOD")
+  if [[ -n $good ]] && is_rejected "$good"; then
+    docker tag "$PREVIOUS" "$GOOD"
+  fi
 }
 
 rollback() {
-  local bad target
-  bad=$(running_id)
+  local good target
+  good=$(image_id "$GOOD")
   target=$(image_id "$PREVIOUS")
-  if [[ -z $target || $target == "$bad" ]]; then
+  if [[ -z $target || $target == "$good" ]] || is_rejected "$target"; then
     log "There is no previous release to go back to."
     return 1
   fi
-  echo "$bad" >"$STATE_DIR/rejected"
-  rm -f "$STATE_DIR/candidate"
-  start "$target"
-  healthy || { log "The previous release does not start."; return 1; }
-  log "Rolled back to $target ($(revision "$target")). A newer merge is installed as usual."
+  echo "$good" >>"$REJECTED"
+  finish_rollback
+  run_good || { log "The previous release does not start."; return 1; }
+  log "Rolled back. A newer merge is installed as usual."
 }
 
 status() {
   local running
   running=$(running_id)
   echo "running:  $running $(revision "$running")"
+  echo "good:     $(image_id "$GOOD")"
   echo "previous: $(image_id "$PREVIOUS")"
-  echo "rejected: $(state rejected)"
+  echo "rejected: $(tr '\n' ' ' <"$REJECTED" 2>/dev/null)"
   docker ps --filter "name=^$CONTAINER$" --format 'state:    {{.Status}}'
 }
 
@@ -138,10 +163,12 @@ main() {
     update | rollback | retry)
       exec 9>"$STATE_DIR/lock"
       flock 9
+      # At the first run, the bot that somebody installed by hand is the good release.
+      if [[ -z $(image_id "$GOOD") && -n $(running_id) ]]; then docker tag "$(running_id)" "$GOOD"; fi
       case $1 in
         update) update ;;
         rollback) rollback ;;
-        retry) rm -f "$STATE_DIR/rejected" && update ;;
+        retry) rm -f "$REJECTED" && update ;;
       esac
       ;;
     *)

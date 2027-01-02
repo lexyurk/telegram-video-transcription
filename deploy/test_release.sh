@@ -1,28 +1,36 @@
 #!/usr/bin/env bash
 # Runs release.sh against real containers: tiny images in a local registry instead of the bot.
+# The two parts are independent and run at the same time.
 set -euo pipefail
+
+if [[ -z ${1:-} ]]; then
+  "$0" releases & first=$!
+  "$0" interruptions & second=$!
+  status=0
+  wait $first || status=1
+  wait $second || status=1
+  exit $status
+fi
+part=$1
+export CONTAINER=release-test-$part-bot LOCAL_IMAGE=release-test-$part
+registry=release-test-$part-registry
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
 source_label="org.opencontainers.image.source=https://github.com/lexyurk/telegram-video-transcription"
-export REPO_DIR=$work/server STATE_DIR=$work/state START_TIMEOUT=6 STEADY_TIME=2
-export COMPOSE_PROJECT_NAME=release-test
-
-if docker inspect telegram-transcription-bot >/dev/null 2>&1; then
-  echo "A bot container already exists here. This test would replace it." >&2
-  exit 1
-fi
+export REPO_DIR=$work/server STATE_DIR=$work/state START_TIMEOUT=10 STEADY_TIME=2
+export COMPOSE_PROJECT_NAME=release-test-$part
 
 cleanup() {
-  docker rm -f telegram-transcription-bot release-test-registry >/dev/null 2>&1 || true
-  docker network rm release-test_default >/dev/null 2>&1 || true
-  docker images --quiet --no-trunc --filter label=release-test | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
+  docker rm -f "$CONTAINER" "$registry" >/dev/null 2>&1 || true
+  docker network rm "release-test-${part}_default" >/dev/null 2>&1 || true
+  docker images --quiet --no-trunc --filter "label=release-test=$part" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-docker run -d --name release-test-registry -p 127.0.0.1::5000 registry:2 >/dev/null
-REMOTE_IMAGE=$(docker port release-test-registry 5000/tcp)/bot:main
+docker run -d --name "$registry" -p 127.0.0.1::5000 registry:2 >/dev/null
+REMOTE_IMAGE=$(docker port "$registry" 5000/tcp)/bot:main
 export REMOTE_IMAGE
 
 git init -q -b main "$work/origin"
@@ -34,15 +42,15 @@ publish() {
   cat >"$work/origin/docker-compose.yml" <<COMPOSE
 services:
   telegram-bot:
-    image: transcription-bot:current
-    container_name: telegram-transcription-bot
+    image: $LOCAL_IMAGE:current
+    container_name: $CONTAINER
     restart: unless-stopped
     stop_grace_period: 1s
     environment: {RELEASE: "$1"}
 COMPOSE
   git -C "$work/origin" add -A
   commit -m "$1"
-  docker build -q -t "$REMOTE_IMAGE" --label release-test --label "$source_label" \
+  docker build -q -t "$REMOTE_IMAGE" --label "release-test=$part" --label "$source_label" \
     --label "org.opencontainers.image.revision=$(git -C "$work/origin" rev-parse HEAD)" - >/dev/null <<DOCKER
 FROM busybox:1.37
 ENV NAME=$1
@@ -61,11 +69,11 @@ fail() {
 # expect NAME: this image runs, with the docker-compose.yml of the same commit
 expect() {
   local env
-  env=$(docker inspect --format '{{.State.Running}} {{.Config.Env}}' telegram-transcription-bot)
+  env=$(docker inspect --format '{{.State.Running}} {{.Config.Env}}' "$CONTAINER")
   [[ $env == true* && $env == *"NAME=$1"* && $env == *"RELEASE=$1"* ]] || fail "expected $1, found $env"
   echo "ok: $2"
 }
-container() { docker inspect --format '{{.Id}}' telegram-transcription-bot; }
+container() { docker inspect --format '{{.Id}}' "$CONTAINER"; }
 
 good='echo Bot is running; exec sleep 1000'
 publish one "$good"
@@ -74,6 +82,8 @@ git clone -q "$work/origin" "$REPO_DIR"
 release update || fail "first release"
 expect one "first release"
 
+
+if [[ $part == releases ]]; then
 before=$(container)
 release update || fail "no new release"
 [[ $(container) == "$before" ]] || fail "restarted without a new release"
@@ -105,15 +115,43 @@ release update || fail "update after rollback"
 expect two "the timer does not undo a rollback"
 release retry || fail "retry"
 expect three "retry installs the release again"
+else
+publish two "$good"
+release update || fail "second release"
+publish three "$good"
+release update || fail "third release"
+
+publish crash2 'exit 1'
+release update && fail "a crashing release was accepted"
+release rollback || fail "rollback after a rejected release"
+expect two "a rejected release does not use up the rollback"
+release update || fail "update after that rollback"
+expect two "the rejected release stays rejected after a rollback"
 
 publish four "$good"
-docker pull -q "$REMOTE_IMAGE" >/dev/null
-docker image inspect --format '{{.Id}}' "$REMOTE_IMAGE" >"$STATE_DIR/candidate"
-release update || fail "interrupted release"
-expect four "an interrupted release is continued"
-release rollback || fail "rollback after an interrupted release"
-expect three "rollback works after an interrupted release"
+mv "$work/origin" "$work/gone"
+release update && fail "a release without its commit was accepted"
+expect two "nothing changes when the commit cannot be fetched"
+mv "$work/gone" "$work/origin"
+release update || fail "after the commit can be fetched"
+expect four "the release is installed once its commit can be fetched"
 
-count=$(docker images --quiet --no-trunc --filter label=release-test | sort -u | wc -l)
-((count <= 3)) || fail "$count images are kept"
+# The states that a reboot can leave behind.
+docker image inspect --format '{{.Id}}' "$LOCAL_IMAGE:good" >>"$STATE_DIR/rejected"
+release update || fail "interrupted rollback"
+expect two "an interrupted rollback is finished"
+rm "$STATE_DIR/rejected"
+docker pull -q "$REMOTE_IMAGE" >/dev/null
+docker tag "$REMOTE_IMAGE" "$LOCAL_IMAGE:current"
+git -C "$REPO_DIR" fetch -q
+git -C "$REPO_DIR" checkout -q origin/main
+docker compose --project-directory "$REPO_DIR" up -d 2>/dev/null
+release update || fail "interrupted installation"
+expect four "an interrupted installation is finished"
+release rollback || fail "rollback after an interrupted installation"
+expect two "rollback works after an interrupted installation"
+fi
+
+count=$(docker images --quiet --no-trunc --filter "label=release-test=$part" | sort -u | wc -l)
+((count <= 4)) || fail "$count images are kept"
 echo "ok: old images are removed"

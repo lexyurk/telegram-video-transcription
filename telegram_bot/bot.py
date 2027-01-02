@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import signal
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from functools import partial
@@ -832,21 +833,21 @@ class TelegramTranscriptionBot:
             # Start polling
             await application.updater.start_polling(allowed_updates=Update.ALL_TYPES)
 
-            # Keep running until interrupted
-            logger.info("Bot is running. Press Ctrl+C to stop.")
+            stop = asyncio.Event()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                asyncio.get_running_loop().add_signal_handler(sig, stop.set)
 
-            # Wait indefinitely
-            try:
-                while True:
-                    await asyncio.sleep(1)
-            except KeyboardInterrupt:
-                logger.info("Received interrupt signal")
+            # deploy/release.sh waits for this line before it accepts a release.
+            logger.info("Bot is running. Press Ctrl+C to stop.")
+            await stop.wait()
+            logger.info("Stopping. Files in progress are finished first.")
 
         finally:
             # Cleanup
             try:
                 if application.updater.running:
                     await application.updater.stop()
+                # Waits for the files and questions in progress.
                 await application.stop()
                 await application.shutdown()
             except Exception as e:

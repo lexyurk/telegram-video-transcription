@@ -83,29 +83,16 @@ class TranscriptionService:
     async def transcribe_audio(
         self, file_path: str, diarize: bool = True
     ) -> str | None:
-        """Return the transcript, or None if there is none.
+        """Return the transcript, or None if it failed or nobody speaks.
 
         `diarize` separates the speakers and labels them.
         """
-        transcript, _ = await self.transcribe_with_segments(file_path, diarize)
-        return transcript or None
-
-    async def transcribe_with_segments(
-        self, file_path: str, diarize: bool = True
-    ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Return the transcript and its {start, end, speaker, text} segments.
-
-        The transcript is None after a failure and empty without speech.
-        """
         try:
             alternative = await self._transcribe(file_path, diarize)
-            transcript = _format_transcript(alternative, diarize)
-            if alternative.get("words") and not transcript:
-                raise ValueError("Deepgram returned speech without a transcript")
-            return transcript, _extract_segments(alternative)
+            return _format_transcript(alternative, diarize) or None
         except Exception:
             logger.exception("Transcription failed")
-            return None, []
+            return None
 
 
 def _paragraphs(alternative: dict[str, Any]) -> list[tuple[Any, list[dict[str, Any]]]]:
@@ -124,10 +111,6 @@ def _paragraphs(alternative: dict[str, Any]) -> list[tuple[Any, list[dict[str, A
     ]
 
 
-def _is_timed(item: dict[str, Any]) -> bool:
-    return item.get("start") is not None and item.get("end") is not None
-
-
 def _format_transcript(alternative: dict[str, Any], label_speakers: bool) -> str:
     """Join paragraphs as "Speaker N: text", or return the plain transcript."""
     sections = []
@@ -138,39 +121,3 @@ def _format_transcript(alternative: dict[str, Any], label_speakers: bool) -> str
         if text:
             sections.append(text)
     return "\n\n".join(sections) or (alternative.get("transcript") or "").strip()
-
-
-def _extract_segments(alternative: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return diarized sentences, or runs of words when there are no paragraphs."""
-    segments = [
-        {
-            "start": sentence["start"],
-            "end": sentence["end"],
-            "speaker": int(speaker),
-            "text": sentence["text"],
-        }
-        for speaker, sentences in _paragraphs(alternative)
-        if speaker is not None
-        for sentence in sentences
-        if _is_timed(sentence)
-    ]
-    if segments:
-        return segments
-    for word in alternative.get("words") or []:
-        if word.get("speaker") is None or not word.get("word") or not _is_timed(word):
-            continue
-        speaker = int(word["speaker"])
-        last = segments[-1] if segments else None
-        if last and last["speaker"] == speaker and word["start"] - last["end"] <= 0.5:
-            last["end"] = word["end"]
-            last["text"] += f" {word['word']}"
-        else:
-            segments.append(
-                {
-                    "start": word["start"],
-                    "end": word["end"],
-                    "speaker": speaker,
-                    "text": word["word"],
-                }
-            )
-    return segments

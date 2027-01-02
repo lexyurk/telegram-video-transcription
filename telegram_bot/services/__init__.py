@@ -1,4 +1,4 @@
-"""Services shared by the bot and the Zoom backend."""
+"""Services that the bot uses."""
 
 from telegram_bot.services.file_service import FileService
 from telegram_bot.services.media_info_service import MediaInfoService

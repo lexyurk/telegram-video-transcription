@@ -42,16 +42,7 @@ from telegram_bot.services import (
 )
 from telegram_bot.temp_files import temp_files
 from telegram_bot.text import split_message
-from zoom_backend.db import (
-    ensure_db,
-    get_bridge_chat_id,
-    get_conn,
-    get_connection_by_telegram_user_id,
-    get_speaker_labels,
-    set_bridge_chat_id,
-    set_speaker_labels,
-    upsert_user,
-)
+from telegram_bot.user_settings import set_speaker_labels, wants_speaker_labels
 
 SUPPORTED_EXTENSIONS = {
     # Video
@@ -80,10 +71,6 @@ COMMANDS = [
     BotCommand("start", "What this bot does"),
     BotCommand("help", "Detailed help"),
     BotCommand("settings", "Turn speaker labels on or off"),
-    BotCommand("connect", "Connect your Zoom account"),
-    BotCommand("status", "Check the Zoom integration"),
-    BotCommand("disconnect", "How to disconnect Zoom"),
-    BotCommand("bridge", "Forward Zoom transcripts to this chat"),
 ]
 
 # Data of the buttons under an uploaded file.
@@ -217,7 +204,6 @@ class TelegramTranscriptionBot:
 
     async def initialize(self) -> None:
         """Initialize the bot services."""
-        ensure_db(get_settings().zoom_db_path)
         await self.mtproto_downloader.initialize()
         logger.info("Bot services initialized")
 
@@ -241,164 +227,13 @@ class TelegramTranscriptionBot:
             tg_distinct_id(user.id), "command_start", {"ai_provider": ai_provider}
         )
 
-    async def connect_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Provide Zoom OAuth link to connect account."""
-        settings = get_settings()
-        base = settings.backend_base_url or ""
-        if not base:
-            await update.message.reply_text(
-                "Zoom backend not configured. Ask admin to set BACKEND_BASE_URL.",
-            )
-            return
-
-        url = (
-            f"{base.rstrip('/')}/zoom/connect?telegram_chat_id={update.effective_chat.id}"
-            f"&telegram_user_id={update.effective_user.id}&redirect=true"
-        )
-        keyboard = [[InlineKeyboardButton(text="Connect Zoom", url=url)]]
-        await update.message.reply_text(
-            "🔗 Connect your Zoom account:",
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            disable_web_page_preview=True,
-        )
-        user = update.effective_user
-        self._identify_telegram_user(user)
-        analytics.capture(
-            tg_distinct_id(user.id),
-            "command_connect_zoom",
-            {"backend_base_url_configured": bool(base)},
-        )
-
-    async def status_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Check Zoom connection status (best-effort)."""
-        settings = get_settings()
-        base = settings.backend_base_url or ""
-        if not base:
-            await update.message.reply_text("Backend not configured (BACKEND_BASE_URL)")
-            user = update.effective_user
-            self._identify_telegram_user(user)
-            analytics.capture(
-                tg_distinct_id(user.id),
-                "command_status",
-                {"backend_configured": False},
-            )
-            return
-        # Minimal status endpoint, for now just say it's running
-        await update.message.reply_text(
-            "Backend reachable. If connected, you'll receive recordings here after meetings."
-        )
-        user = update.effective_user
-        self._identify_telegram_user(user)
-        analytics.capture(
-            tg_distinct_id(user.id), "command_status", {"backend_configured": True}
-        )
-
-    async def disconnect_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Explain how to disconnect (through Zoom app uninstall)."""
-        await update.message.reply_text(
-            "To disconnect: open your Zoom Marketplace, uninstall the app. We'll remove your tokens automatically."
-        )
-        user = update.effective_user
-        self._identify_telegram_user(user)
-        analytics.capture(tg_distinct_id(user.id), "command_disconnect_zoom")
-
-    async def bridge_command(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Handle /bridge command — show status, enable or disable bridge forwarding."""
-        settings = get_settings()
-        user = update.effective_user
-        chat_id = update.effective_chat.id
-        distinct_id = tg_distinct_id(user.id)
-
-        self._identify_telegram_user(user)
-
-        # Look up the user's zoom connection
-        with get_conn(settings.zoom_db_path) as conn:
-            upsert_user(conn, user.id, chat_id)
-            zc = get_connection_by_telegram_user_id(conn, user.id)
-
-        if not zc:
-            await update.message.reply_text(
-                "❌ No Zoom account connected.\n\n"
-                "Use /connect to link your Zoom account first, then you can enable bridge forwarding.",
-            )
-            return
-
-        zoom_user_id = zc["zoom_user_id"]
-        arg = context.args[0].lower() if context.args else None
-
-        if arg == "on":
-            with get_conn(settings.zoom_db_path) as conn:
-                set_bridge_chat_id(conn, zoom_user_id, chat_id)
-            await update.message.reply_text(
-                f"✅ *Bridge enabled*\n\n"
-                f"Zoom transcripts will be forwarded to this chat (`{chat_id}`).\n"
-                f"Use `/bridge off` to disable.",
-                parse_mode="Markdown",
-            )
-            analytics.capture(
-                distinct_id, "bridge_enabled", {"bridge_chat_id": chat_id}
-            )
-
-        elif arg == "off":
-            with get_conn(settings.zoom_db_path) as conn:
-                set_bridge_chat_id(conn, zoom_user_id, None)
-            await update.message.reply_text(
-                "❌ *Bridge disabled*\n\n"
-                "Zoom transcripts will no longer be forwarded.\n"
-                "Use `/bridge on` to re-enable.",
-                parse_mode="Markdown",
-            )
-            analytics.capture(distinct_id, "bridge_disabled")
-
-        else:
-            # Show status
-            with get_conn(settings.zoom_db_path) as conn:
-                current_bridge = get_bridge_chat_id(conn, zoom_user_id)
-
-            # Legacy Markdown: escape dynamic values so emails like a_b@x.com don't break parsing.
-            account_label = self._escape_legacy_markdown(zc["email"] or zoom_user_id)
-
-            if current_bridge:
-                status_text = (
-                    f"🔗 *Bridge Status: ON*\n\n"
-                    f"Forwarding to chat: `{current_bridge}`\n"
-                    f"Zoom account: {account_label}\n\n"
-                    f"Commands:\n"
-                    f"• `/bridge off` — disable forwarding\n"
-                    f"• `/bridge on` — re-enable (updates to current chat)"
-                )
-            else:
-                status_text = (
-                    f"🔗 *Bridge Status: OFF*\n\n"
-                    f"Zoom account: {account_label}\n\n"
-                    f"Commands:\n"
-                    f"• `/bridge on` — enable forwarding to this chat\n"
-                    f"• `/bridge off` — disable forwarding"
-                )
-            await update.message.reply_text(status_text, parse_mode="Markdown")
-            analytics.capture(
-                distinct_id,
-                "bridge_status_checked",
-                {"bridge_active": bool(current_bridge)},
-            )
-
     async def settings_command(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """Show this person's settings."""
         user = update.effective_user
         self._identify_telegram_user(user)
-        text, keyboard = self._settings_view(
-            user.id, self._wants_speaker_labels(user.id)
-        )
+        text, keyboard = self._settings_view(user.id, wants_speaker_labels(user.id))
         await update.message.reply_text(
             text, parse_mode="Markdown", reply_markup=keyboard
         )
@@ -415,8 +250,7 @@ class TelegramTranscriptionBot:
             await self._answer(query, "Send /settings to change your own settings.")
             return
         enabled = choice == "on"
-        with get_conn(get_settings().zoom_db_path) as conn:
-            set_speaker_labels(conn, user_id, enabled)
+        set_speaker_labels(user_id, enabled)
         analytics.capture(
             tg_distinct_id(user_id), "speaker_labels_changed", {"enabled": enabled}
         )
@@ -447,15 +281,9 @@ class TelegramTranscriptionBot:
         text = (
             f"⚙️ **Settings**\n\n"
             f"👥 Speaker labels (diarization): **{state}**\n{effect}\n\n"
-            f"This applies to your next files and Zoom recordings."
+            f"This applies to your next files."
         )
         return text, InlineKeyboardMarkup([[button]])
-
-    @staticmethod
-    def _wants_speaker_labels(user_id: int) -> bool:
-        settings = get_settings()
-        with get_conn(settings.zoom_db_path) as conn:
-            return get_speaker_labels(conn, user_id, settings.enable_diarization)
 
     @staticmethod
     async def _answer(query: CallbackQuery, text: str | None = None) -> None:
@@ -724,7 +552,7 @@ class TelegramTranscriptionBot:
         """Download a file, then send its transcript and, if asked, a summary."""
         chat_id = file_message.chat.id
         distinct_id = tg_distinct_id(user_id)
-        speaker_labels = self._wants_speaker_labels(user_id)
+        speaker_labels = wants_speaker_labels(user_id)
 
         async def show_status(step: str) -> None:
             try:
@@ -947,25 +775,12 @@ class TelegramTranscriptionBot:
             text = text.replace(char, f"\\{char}")
         return text
 
-    def _escape_legacy_markdown(self, text: str) -> str:
-        """Escape characters that break Telegram legacy Markdown (parse_mode=Markdown)."""
-        if not text:
-            return text
-        # Backslash first so later escapes aren't double-processed incorrectly.
-        for char in ("\\", "_", "*", "`", "["):
-            text = text.replace(char, f"\\{char}")
-        return text
-
     def setup_handlers(self, application: Application) -> None:
         """Set up all command and message handlers."""
         # Command handlers
         application.add_handler(CommandHandler("start", self.start_command))
         application.add_handler(CommandHandler("help", self.help_command))
         application.add_handler(CommandHandler("settings", self.settings_command))
-        application.add_handler(CommandHandler("connect", self.connect_command))
-        application.add_handler(CommandHandler("status", self.status_command))
-        application.add_handler(CommandHandler("disconnect", self.disconnect_command))
-        application.add_handler(CommandHandler("bridge", self.bridge_command))
 
         application.add_handler(
             CallbackQueryHandler(self.handle_settings_button, r"^speaker_labels:")

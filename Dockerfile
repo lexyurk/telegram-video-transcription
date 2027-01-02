@@ -21,7 +21,6 @@ COPY pyproject.toml uv.lock ./
 COPY README.md ./
 COPY analytics.py ./
 COPY telegram_bot/ ./telegram_bot/
-COPY zoom_backend/ ./zoom_backend/
 COPY main.py ./
 
 # Fail if the committed universal lock would need to be rewritten.
@@ -38,9 +37,6 @@ RUN chown -R app:app /app
 
 # Switch to app user
 USER app
-
-# Expose common ports (bot doesn't need exposure; backend uses 8080 behind proxy)
-EXPOSE 8080
 
 # Run the bot
 CMD ["uv", "run", "--no-sync", "python", "main.py"]

@@ -1,4 +1,4 @@
-"""Text helpers shared by the bot and the Zoom backend."""
+"""Text helpers."""
 
 
 def split_message(message: str, max_length: int = 4000) -> list[str]:

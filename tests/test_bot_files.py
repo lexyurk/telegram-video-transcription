@@ -12,7 +12,7 @@ from telegram.ext import Application
 from telegram.request import BaseRequest
 
 from telegram_bot import bot as bot_module
-from zoom_backend.db import ensure_db, get_conn, get_speaker_labels
+from telegram_bot.user_settings import wants_speaker_labels
 
 USER = {"id": 7, "is_bot": False, "first_name": "Ann"}
 CHAT = {"id": 7, "type": "private"}
@@ -76,8 +76,8 @@ class FakeTelegram(BaseRequest):
 
 
 class Harness:
-    def __init__(self, bot, app, telegram, db):
-        self.bot, self.app, self.telegram, self.db = bot, app, telegram, db
+    def __init__(self, bot, app, telegram):
+        self.bot, self.app, self.telegram = bot, app, telegram
         self.updates = 0
 
     async def send(self, **update):
@@ -120,16 +120,13 @@ class Harness:
             await asyncio.wait_for(asyncio.gather(*tasks), 5)
 
     def speaker_labels(self):
-        with get_conn(self.db) as conn:
-            return get_speaker_labels(conn, USER["id"], True)
+        return wants_speaker_labels(USER["id"])
 
 
 @pytest.fixture
 async def harness(tmp_path):
-    db = str(tmp_path / "db.sqlite3")
-    ensure_db(db)
     settings = SimpleNamespace(
-        zoom_db_path=db,
+        settings_db_path=str(tmp_path / "new" / "settings.sqlite3"),
         temp_dir=str(tmp_path),
         enable_diarization=True,
         max_file_size_mb=2048,
@@ -145,6 +142,7 @@ async def harness(tmp_path):
     with (
         patch.multiple(bot_module, **dict.fromkeys(services, AsyncMock)),
         patch.object(bot_module, "get_settings", lambda: settings),
+        patch("telegram_bot.user_settings.get_settings", lambda: settings),
         patch("telegram_bot.services.file_service.get_settings", lambda: settings),
         patch.object(bot_module, "analytics"),
     ):
@@ -180,7 +178,7 @@ async def harness(tmp_path):
         app.add_error_handler(remember_error)
         await app.initialize()
         telegram.calls.clear()
-        yield Harness(bot, app, telegram, db)
+        yield Harness(bot, app, telegram)
         await app.shutdown()
         assert errors == []
 

@@ -21,9 +21,6 @@ dependencies = [
     "pydantic-settings>=2.1.0",
     "loguru>=0.7.2",
     "telethon>=1.40.0",
-    "fastapi>=0.111.0",
-    "uvicorn[standard]>=0.30.0",
-    "PyJWT>=2.15.1",
     "posthog>=3.5.0",
 ]
 
@@ -60,7 +57,7 @@ python_functions = ["test_*"]
 addopts = "-v"
 
 [tool.hatch.build.targets.wheel]
-packages = ["analytics.py", "telegram_bot", "zoom_backend"]
+packages = ["analytics.py", "telegram_bot"]
 
 [dependency-groups]
 dev = [

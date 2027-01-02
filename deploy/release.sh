@@ -23,8 +23,8 @@ REPO_DIR=${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
 log() { echo "$*" >&2; }
 image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true; }
-running_id() { docker inspect --format '{{.Image}}' "$CONTAINER" 2>/dev/null || true; }
-revision() { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1"; }
+running_id() { docker inspect --format '{{if .State.Running}}{{.Image}}{{end}}' "$CONTAINER" 2>/dev/null || true; }
+revision() { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null; }
 is_rejected() { grep -qxF "$1" "$REJECTED" 2>/dev/null; }
 
 # Check out the docker-compose.yml that belongs to an image.
@@ -77,13 +77,18 @@ remove_old_images() {
   done
 }
 
-# Each step below can be interrupted. The next run looks at the tags and the rejected list,
-# and continues from there.
+# Each step below can be interrupted. Every run therefore starts with run_good, which brings
+# back the state that the tags and the rejected list describe.
 
 run_good() {
   local good
+  # An interrupted rollback: the good release is on the rejected list.
   good=$(image_id "$GOOD")
-  [[ -n $good ]] || { log "There is no good release to go back to."; return 1; }
+  if [[ -n $good ]] && is_rejected "$good"; then
+    docker tag "$PREVIOUS" "$GOOD"
+    good=$(image_id "$GOOD")
+  fi
+  [[ -n $good ]] || { log "There is no good release yet."; return 1; }
   in_place "$good" && return 0
   log "Going back to $good ($(revision "$good"))"
   checkout "$good" && start "$good" && healthy
@@ -92,7 +97,7 @@ run_good() {
 install_image() {
   local image=$1
   log "Installing $image ($(revision "$image"))"
-  # Nothing has changed yet if this fails, so the next run tries again.
+  # The bot is untouched if this fails, and the next run tries again.
   checkout "$image" || { log "Could not check out its commit."; return 1; }
   if start "$image" && healthy; then
     docker tag "$(image_id "$GOOD" | grep . || echo "$image")" "$PREVIOUS"
@@ -113,22 +118,11 @@ install_image() {
 
 update() {
   local newest
-  finish_rollback
-  docker pull --quiet "$REMOTE_IMAGE" >/dev/null || { run_good; return 1; }
+  run_good || true # a newer release may fix what stops this one
+  docker pull --quiet "$REMOTE_IMAGE" >/dev/null
   newest=$(image_id "$REMOTE_IMAGE")
-  if [[ $newest == "$(image_id "$GOOD")" ]] || is_rejected "$newest"; then
-    run_good
-  else
+  if [[ $newest != "$(image_id "$GOOD")" ]] && ! is_rejected "$newest"; then
     install_image "$newest"
-  fi
-}
-
-# A rollback is a good release that is on the rejected list.
-finish_rollback() {
-  local good
-  good=$(image_id "$GOOD")
-  if [[ -n $good ]] && is_rejected "$good"; then
-    docker tag "$PREVIOUS" "$GOOD"
   fi
 }
 
@@ -141,7 +135,6 @@ rollback() {
     return 1
   fi
   echo "$good" >>"$REJECTED"
-  finish_rollback
   run_good || { log "The previous release does not start."; return 1; }
   log "Rolled back. A newer merge is installed as usual."
 }
@@ -152,8 +145,18 @@ status() {
   echo "running:  $running $(revision "$running")"
   echo "good:     $(image_id "$GOOD")"
   echo "previous: $(image_id "$PREVIOUS")"
-  echo "rejected: $(tr '\n' ' ' <"$REJECTED" 2>/dev/null)"
+  echo "rejected: $(cat "$REJECTED" 2>/dev/null | tr '\n' ' ')"
   docker ps --filter "name=^$CONTAINER$" --format 'state:    {{.Status}}'
+}
+
+# At the first run, a bot that somebody built by hand (so without a commit label) is the good
+# release. A labelled image here comes from an interrupted first run, and is not checked yet.
+adopt_manual_install() {
+  local running
+  running=$(running_id)
+  if [[ -z $(image_id "$GOOD") && -n $running && -z $(revision "$running") ]]; then
+    docker tag "$running" "$GOOD"
+  fi
 }
 
 main() {
@@ -163,8 +166,7 @@ main() {
     update | rollback | retry)
       exec 9>"$STATE_DIR/lock"
       flock 9
-      # At the first run, the bot that somebody installed by hand is the good release.
-      if [[ -z $(image_id "$GOOD") && -n $(running_id) ]]; then docker tag "$(running_id)" "$GOOD"; fi
+      adopt_manual_install
       case $1 in
         update) update ;;
         rollback) rollback ;;

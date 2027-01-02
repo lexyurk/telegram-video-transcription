@@ -79,7 +79,14 @@ good='echo Bot is running; exec sleep 1000'
 publish one "$good"
 git clone -q "$work/origin" "$REPO_DIR"
 
+# A first run that was interrupted before its check must not count as good.
+docker build -q -t "$LOCAL_IMAGE:current" --label "release-test=$part" --label org.opencontainers.image.revision=unchecked - >/dev/null <<DOCKER
+FROM busybox:1.37
+CMD ["sh", "-c", "exec sleep 1000"]
+DOCKER
+docker compose --project-directory "$REPO_DIR" up -d 2>/dev/null
 release update || fail "first release"
+[[ $(docker image inspect --format '{{.Id}}' "$LOCAL_IMAGE:good") == $(docker inspect --format '{{.Image}}' "$CONTAINER") ]] || fail "good tag"
 expect one "first release"
 
 
@@ -140,6 +147,9 @@ expect four "the release is installed once its commit can be fetched"
 docker image inspect --format '{{.Id}}' "$LOCAL_IMAGE:good" >>"$STATE_DIR/rejected"
 release update || fail "interrupted rollback"
 expect two "an interrupted rollback is finished"
+docker stop -t 1 "$CONTAINER" >/dev/null
+release update || fail "stopped container"
+expect two "a bot that was left stopped is started"
 rm "$STATE_DIR/rejected"
 docker pull -q "$REMOTE_IMAGE" >/dev/null
 docker tag "$REMOTE_IMAGE" "$LOCAL_IMAGE:current"

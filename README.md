@@ -434,6 +434,7 @@ For issues and questions:
 
 ### v0.7.0 (Latest)
 - **REMOVED**: Zoom integration (`/connect`, `/status`, `/disconnect`, `/bridge` and the web backend)
+  - To upgrade a server that ran it: remove the nginx configuration that points to `zoom-backend` and reload nginx first. Then run `docker rm -f zoom-backend`. In the other order, nginx fails at its next restart.
 
 ### v0.6.0
 - **NEW**: Choose the transcript only, or the transcript and a summary, under each uploaded file

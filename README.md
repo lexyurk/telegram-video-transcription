@@ -316,12 +316,13 @@ deploy/release.sh retry      # install the release that was rolled back or rejec
 journalctl -u transcription-bot-update   # what happened
 ```
 
-To set up a server with Docker and git, as root:
+The server pulls without a login, so the package must be public (GitHub → Packages → Package settings). To set up a server with Docker and git, as root:
 
 ```bash
 git clone https://github.com/lexyurk/telegram-video-transcription /root/telegram-video-transcription
 cd /root/telegram-video-transcription
 nano .env    # see Configuration
+mkdir temp && chown 1000:1000 temp    # the user inside the container
 cp deploy/transcription-bot-update.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now transcription-bot-update.timer

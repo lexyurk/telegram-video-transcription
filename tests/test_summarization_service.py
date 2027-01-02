@@ -51,6 +51,31 @@ class TestSummarizationService:
         assert "Next Steps" in call_args
         assert transcript in call_args
 
+    @pytest.mark.parametrize(
+        ("written", "sent"),
+        [
+            (
+                '- Anna\'s budget: $1,500 (+20%), food & drinks; "ok" — next/last €5',
+                '- Anna\'s budget: $1,500 (+20%), food & drinks; "ok" — next/last €5',
+            ),
+            ("**Key Points**", "*Key Points*"),
+            ("- **Anna** and **Mark** agreed", "- *Anna* and *Mark* agreed"),
+            ("## Key Points", "*Key Points*"),
+            ("## **Key Points**", "*Key Points*"),
+            ("* First\n  * Second", "- First\n  - Second"),
+            ("Rename my_file to `new_file`", r"Rename my\_file to \`new\_file\`"),
+            ("2 * 3, see [notes](x)", r"2 \* 3, see \[notes](x)"),
+            ("**Unfinished", r"\*\*Unfinished"),
+            ("**my_file**", "*my_file*"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_summary_keeps_its_text_as_telegram_markdown(self, written, sent):
+        model = AsyncMock()
+        model.generate_text.return_value = written
+        service = SummarizationService(ai_model=model)
+        assert await service.create_summary_with_action_points("Hello.") == sent
+
     @pytest.mark.asyncio
     async def test_create_summary_ai_failure(self):
         """Test summary creation when AI model fails."""

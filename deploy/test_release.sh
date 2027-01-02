@@ -22,7 +22,7 @@ export REPO_DIR=$work/server STATE_DIR=$work/state START_TIMEOUT=10 STEADY_TIME=
 export COMPOSE_PROJECT_NAME=release-test-$part
 
 cleanup() {
-  docker rm -f "$CONTAINER" "$registry" >/dev/null 2>&1 || true
+  docker rm -fv "$CONTAINER" "$registry" >/dev/null 2>&1 || true
   docker network rm "release-test-${part}_default" >/dev/null 2>&1 || true
   docker images --quiet --no-trunc --filter "label=release-test=$part" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
   rm -rf "$work"

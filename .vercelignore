@@ -1,6 +1,5 @@
 # Python files and directories
 telegram_bot/
-zoom_backend/
 tests/
 temp/
 *.pyc

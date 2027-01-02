@@ -837,8 +837,8 @@ class TelegramTranscriptionBot:
             for sig in (signal.SIGINT, signal.SIGTERM):
                 asyncio.get_running_loop().add_signal_handler(sig, stop.set)
 
-            # deploy/release.sh waits for this line before it accepts a release.
-            logger.info("Bot is running. Press Ctrl+C to stop.")
+            # deploy/release.sh waits for this line, so it must not depend on LOG_LEVEL.
+            print("Bot is running. Press Ctrl+C to stop.", flush=True)
             await stop.wait()
             logger.info("Stopping. Files in progress are finished first.")
 
@@ -847,6 +847,9 @@ class TelegramTranscriptionBot:
             try:
                 if application.updater.running:
                     await application.updater.stop()
+                # stop() would start the updates in the queue, but not wait for them.
+                if application.running:
+                    await application.update_queue.join()
                 # Waits for the files and questions in progress.
                 await application.stop()
                 await application.shutdown()

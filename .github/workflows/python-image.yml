@@ -32,11 +32,6 @@ on:
 permissions:
   contents: read
 
-# On main, a newer merge replaces an older one that is still being built.
-concurrency:
-  group: python-image-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -90,6 +85,7 @@ jobs:
     needs: [lint, verify, release-script]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency: publish
     permissions:
       contents: read
       packages: write
@@ -103,7 +99,7 @@ jobs:
       - run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
         env:
           TOKEN: ${{ github.token }}
-      # Running an old workflow again must not replace a newer image.
+      # A slow or repeated run of an older commit must not replace a newer image.
       - run: |
           docker tag transcription-ci "$IMAGE:$GITHUB_SHA"
           docker push "$IMAGE:$GITHUB_SHA"
@@ -111,9 +107,12 @@ jobs:
             published=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:main")
             order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$published...$GITHUB_SHA" --jq .status)
             if [[ $order != ahead && $order != identical ]]; then
-              echo "::error::$published is published already, and this commit is $order."
-              exit 1
+              echo "::notice::Not published as main: $published is newer. This commit is $order."
+              exit 0
             fi
+          elif ((GITHUB_RUN_ATTEMPT > 1)); then
+            echo "::error::Could not read the published image, so it may be newer than this one."
+            exit 1
           fi
           docker tag transcription-ci "$IMAGE:main"
           docker push "$IMAGE:main"
